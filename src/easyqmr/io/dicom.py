@@ -17,6 +17,18 @@ def load_dicom(directory: str | Path) -> EchoSeries:
 
 
 def load_dicom_acquisition(directory: str | Path) -> Acquisition:
+    return _assemble_acquisition(_read_records(directory))
+
+
+def load_dicom_acquisitions(directory: str | Path) -> list[Acquisition]:
+    groups = {}
+    for path, ds in _read_records(directory):
+        key = (str(ds.StudyInstanceUID), str(ds.SeriesInstanceUID), str(ds.FrameOfReferenceUID))
+        groups.setdefault(key, []).append((path, ds))
+    return [_assemble_acquisition(records) for records in groups.values()]
+
+
+def _read_records(directory):
     directory = Path(directory)
     if not directory.is_dir():
         raise ValueError("Select a directory containing one DICOM MR series.")
@@ -60,6 +72,10 @@ def load_dicom_acquisition(directory: str | Path) -> Acquisition:
         records.append((path, ds))
     if not records:
         raise ValueError("No classic MR DICOM images found.")
+    return records
+
+
+def _assemble_acquisition(records):
     for key in ("StudyInstanceUID", "SeriesInstanceUID", "FrameOfReferenceUID"):
         if len({str(getattr(ds, key)) for _, ds in records}) != 1:
             raise ValueError(
@@ -165,6 +181,10 @@ def load_dicom_acquisition(directory: str | Path) -> Acquisition:
             parameters[key] = np.repeat(float(getattr(reference, key)), len(echo_times))
     header = pydicom.dcmread(records[0][0], stop_before_pixels=True).to_json_dict()
     metadata = {
+        "SeriesDescription": str(getattr(reference, "SeriesDescription", "DICOM series")),
+        "StudyInstanceUID": str(reference.StudyInstanceUID),
+        "SeriesInstanceUID": str(reference.SeriesInstanceUID),
+        "FrameOfReferenceUID": str(reference.FrameOfReferenceUID),
         "DICOMReferenceHeader": header,
         "DICOMFrames": [
             {

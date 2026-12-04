@@ -5,7 +5,7 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
 
 from easyqmr.application.analysis import analyze
-from easyqmr.io.dicom import load_dicom, load_dicom_acquisition
+from easyqmr.io.dicom import load_dicom, load_dicom_acquisition, load_dicom_acquisitions
 
 
 @pytest.fixture
@@ -81,6 +81,25 @@ def test_rejects_incompatible_dicom(dicom_directory, change, match):
 def test_missing_echo_is_rejected(dicom_directory):
     (dicom_directory / "slice1-te90.dcm").unlink()
     with pytest.raises(ValueError, match="complete set"):
+        load_dicom(dicom_directory)
+
+
+def test_batch_import_keeps_dicom_series_separate(dicom_directory):
+    second_uid = generate_uid()
+    for path in list(dicom_directory.glob("*.dcm")):
+        ds = pydicom.dcmread(path)
+        ds.SeriesInstanceUID = second_uid
+        ds.SeriesDescription = "Second protocol"
+        ds.SOPInstanceUID = generate_uid()
+        ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+        ds.save_as(path.with_name("second-" + path.name), enforce_file_format=True)
+    acquisitions = load_dicom_acquisitions(dicom_directory)
+    assert len(acquisitions) == 2
+    assert len({item.metadata["SeriesInstanceUID"] for item in acquisitions}) == 2
+    for item in acquisitions:
+        assert item.observation_count == 4
+        np.testing.assert_array_equal(item.parameters["EchoTime"], [10, 30, 60, 90])
+    with pytest.raises(ValueError, match="mixed series"):
         load_dicom(dicom_directory)
 
 
