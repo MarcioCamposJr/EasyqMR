@@ -27,6 +27,11 @@ class FitOptions:
     min_t2_ms: float = 0.1
     max_t2_ms: float = 5000.0
     signal_threshold: float = 0.0
+    loss: str = "linear"
+    max_nfev: int = 2000
+    initial_t2_ms: float | None = None
+    initial_s0: float | None = None
+    robust_scale: float = 0.05
 
     def __post_init__(self):
         if not (np.isfinite(self.min_t2_ms) and np.isfinite(self.max_t2_ms)):
@@ -35,6 +40,25 @@ class FitOptions:
             raise ValueError("T2 bounds must satisfy 0 < minimum < maximum.")
         if not np.isfinite(self.signal_threshold) or self.signal_threshold < 0:
             raise ValueError("Signal threshold must be finite and nonnegative.")
+        if self.loss not in ("linear", "soft_l1", "huber"):
+            raise ValueError("Unsupported least-squares loss.")
+        if (
+            not isinstance(self.max_nfev, int)
+            or isinstance(self.max_nfev, bool)
+            or self.max_nfev < 1
+        ):
+            raise ValueError("Maximum evaluations must be a positive integer.")
+        if not np.isfinite(self.robust_scale) or self.robust_scale <= 0:
+            raise ValueError("Robust scale must be a positive fraction of the voxel signal scale.")
+        if (
+            self.initial_t2_ms is not None
+            and not self.min_t2_ms < self.initial_t2_ms < self.max_t2_ms
+        ):
+            raise ValueError("Initial relaxation time must lie strictly inside the fitting bounds.")
+        if self.initial_s0 is not None and (
+            not np.isfinite(self.initial_s0) or self.initial_s0 <= 0
+        ):
+            raise ValueError("Initial S0 must be finite and positive.")
 
 
 @dataclass(frozen=True)
@@ -138,6 +162,10 @@ def fit_t2(
                     )
                 )
                 initial_s0 = float(np.exp(np.clip(intercept, -100, 100)))
+                if options.initial_t2_ms is not None:
+                    initial_t2 = options.initial_t2_ms
+                if options.initial_s0 is not None:
+                    initial_s0 = options.initial_s0 / scale
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("error", OptimizeWarning)
@@ -148,7 +176,9 @@ def fit_t2(
                             p0=(initial_s0, initial_t2),
                             bounds=((0, options.min_t2_ms), (np.inf, options.max_t2_ms)),
                             x_scale=(max(initial_s0, 1), initial_t2),
-                            max_nfev=2000,
+                            max_nfev=options.max_nfev,
+                            loss=options.loss,
+                            f_scale=options.robust_scale,
                         )
                     amplitude, t2 = params
                     at_bound = np.isclose(t2, options.min_t2_ms, rtol=1e-4) or np.isclose(

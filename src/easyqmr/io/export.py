@@ -23,7 +23,9 @@ def export_analysis(analysis: Analysis, destination: str | Path) -> Path:
     try:
         result = analysis.result
         fields = {
-            "t2_ms": result.t2_ms,
+            (
+                "t2star_ms" if analysis.report.get("model_id") == "mono_t2star" else "t2_ms"
+            ): result.t2_ms,
             "s0": result.s0,
             "r2": result.r_squared,
             "rmse": result.rmse,

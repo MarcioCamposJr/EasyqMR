@@ -200,11 +200,12 @@ class Project:
             },
         )
         analysis = Analysis(result, readonly(analysis.affine), deepcopy(analysis.report))
-        run = self._add(name, ObjectKind.FIT, analysis, parent_ids, "T2 fitting")
+        primary = analysis.report.get("estimated_parameter", "T2")
+        run = self._add(name, ObjectKind.FIT, analysis, parent_ids, f"{primary} fitting")
         result = analysis.result
         valid = readonly(result.status == FitStatus.VALID)
         fields = [
-            ("T2", "ms", result.t2_ms),
+            (primary, "ms", result.t2_ms),
             ("S0", "a.u.", result.s0),
             ("R²", "", result.r_squared),
             ("RMSE", "a.u.", result.rmse),
@@ -214,7 +215,7 @@ class Project:
             payload = ParametricMap(
                 readonly(values), analysis.affine, valid, parameter, unit, dataset_id
             )
-            self._add(parameter, ObjectKind.MAP, payload, (run.id,), "T2 fitting output")
+            self._add(parameter, ObjectKind.MAP, payload, (run.id,), f"{primary} fitting output")
         return run
 
     def maps_for_run(self, run_id):

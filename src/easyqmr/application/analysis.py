@@ -72,7 +72,8 @@ def analyze(
         "started_at_utc": started,
         "completed_at_utc": datetime.now(UTC).isoformat(),
         "model": "S(TE) = S0 * exp(-TE / T2)",
-        "method": "bounded nonlinear least squares; no offset; no noise correction",
+        "method": f"bounded nonlinear least squares ({options.loss} loss); "
+        "no offset; no noise correction",
         "echo_times_ms": result.echo_times_ms.tolist(),
         "source_echo_times_ms": series.echo_times_ms.tolist(),
         "options": asdict(options),
