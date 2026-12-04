@@ -23,6 +23,7 @@ from easyqmr.core.acquisition import readonly
 from easyqmr.io.acquisition import load_acquisition
 from easyqmr.io.project import load_project, save_project
 from easyqmr.ui.acquisition_editor import AcquisitionEditor
+from easyqmr.ui.object_browser import OBSERVATION_ROLE, dataset_roots
 
 
 class ProjectActions:
@@ -131,8 +132,12 @@ class ProjectActions:
         try:
             node = self.state.project.get(object_id)
             if node.kind == ObjectKind.DATASET:
-                self.state.activate_dataset(node.id)
-                self.window.display_dataset()
+                if self.state.dataset_id != node.id or self.state.dataset_revision != node.revision:
+                    self.state.activate_dataset(node.id)
+                    self.window.display_dataset()
+                observation = item.data(0, OBSERVATION_ROLE)
+                if observation is not None:
+                    self.window.view.echo_combo.setCurrentIndex(observation)
             elif node.kind == ObjectKind.SEGMENTATION:
                 if self.state.stage != "analysis":
                     self.window.cancel_segmentation_preview()
@@ -224,6 +229,8 @@ class ProjectActions:
         object_id = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         if not object_id:
             return
+        if item.data(0, OBSERVATION_ROLE) is not None:
+            return
         node = self.state.project.get(object_id)
         menu = QMenu(browser)
         rename = menu.addAction("Rename…")
@@ -260,7 +267,7 @@ class ProjectActions:
                     self.state.run_id,
                     self.state.map_id,
                 ):
-                    datasets = self.state.project.items(ObjectKind.DATASET)
+                    datasets = dataset_roots(self.state.project)
                     if datasets:
                         self.state.activate_dataset(datasets[0].id)
                         self.window.display_dataset()
@@ -691,7 +698,7 @@ class ProjectActions:
         self.display_limits.clear()
         self.window.view.distribution_view.show_empty()
         self.window.view.statistics_table.setRowCount(0)
-        datasets = project.items(ObjectKind.DATASET)
+        datasets = dataset_roots(project)
         if datasets:
             self.state.activate_dataset(datasets[0].id)
             self.window.display_dataset()

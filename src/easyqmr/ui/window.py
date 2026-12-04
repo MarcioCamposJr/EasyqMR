@@ -435,7 +435,8 @@ class MainWindow(QMainWindow):
         node = self.workspace.project.get(self.workspace.mask_id)
         return (
             f"Region: {node.name} · revision {self.workspace.mask_revision} · "
-            f"{np.count_nonzero(self.workspace.mask):,} voxels"
+            f"{np.count_nonzero(self.workspace.mask):,} voxels · "
+            f"shared across {self.workspace.acquisition.observation_count} image(s)"
         )
 
     def display_mask(self):
@@ -627,6 +628,11 @@ class MainWindow(QMainWindow):
     def select_voxel(self, x, y):
         if self.cursor_ijk is not None:
             self._set_cursor((x, y, self.cursor_ijk[2]))
+
+    def select_observation(self, index):
+        self.render()
+        if self.workspace.dataset_id is not None:
+            self.view.input_browser.select_object(self.workspace.dataset_id, observation=index)
 
     def render(self):
         self.project_actions.update_viewers()

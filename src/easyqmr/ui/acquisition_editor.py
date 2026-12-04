@@ -66,7 +66,7 @@ class AcquisitionEditor(QDialog):
         description.setWordWrap(True)
         layout.addWidget(description)
         self.combine_check = QCheckBox(
-            "Combine observations into one dataset; keep source datasets"
+            "Import as one image set · ROIs are shared across all images"
         )
         self.combine_check.setChecked(mode == "combine")
         self.combine_check.setVisible(mode == "import")
@@ -75,7 +75,7 @@ class AcquisitionEditor(QDialog):
         name_layout = QFormLayout(self.name_row)
         name_layout.setContentsMargins(0, 0, 0, 0)
         self.name_edit = QLineEdit("Combined acquisition")
-        name_layout.addRow("Combined dataset name", self.name_edit)
+        name_layout.addRow("Image set name", self.name_edit)
         layout.addWidget(self.name_row)
         self.combine_check.toggled.connect(self._update_mode)
 

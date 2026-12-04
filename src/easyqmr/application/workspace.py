@@ -24,6 +24,7 @@ class Workspace:
     dataset_revision: int = 1
     mask_revision: int | None = None
     stage: str = "preparation"
+    _mask_choices: dict = field(default_factory=dict, repr=False)
 
     @property
     def acquisition(self):
@@ -37,7 +38,11 @@ class Workspace:
         if mask is not None:
             self.set_mask(mask, "Synthetic region")
 
-    def activate_dataset(self, dataset_id, revision=None):
+    def activate_dataset(self, dataset_id, revision=None, *, restore_mask=True):
+        if self.dataset_id is not None:
+            self._mask_choices[self.dataset_id, self.dataset_revision] = (
+                (self.mask_id, self.mask_revision) if self.mask_id is not None else None
+            )
         node = self.project.get(dataset_id, ObjectKind.DATASET)
         if revision is not None:
             node = self.project.versions[dataset_id, revision]
@@ -48,6 +53,26 @@ class Workspace:
             self.series = None
         self.mask, self.mask_id, self.mask_revision = None, None, None
         self.invalidate()
+        if restore_mask:
+            key = (node.id, node.revision)
+            if key in self._mask_choices:
+                choice = self._mask_choices[key]
+            else:
+                regions = [
+                    region
+                    for region in self.project.items(ObjectKind.SEGMENTATION)
+                    if any(
+                        parent.id == node.id and parent.revision == node.revision
+                        for parent in region.parents
+                    )
+                ]
+                choice = (regions[-1].id, regions[-1].revision) if regions else None
+            if choice is not None and choice in self.project.versions:
+                region = self.project.versions[choice].payload
+                if same_geometry(
+                    node.payload.shape, node.payload.affine, region.mask.shape, region.affine
+                ):
+                    self.activate_mask(*choice)
 
     def invalidate(self):
         self.analysis = None
@@ -100,7 +125,7 @@ class Workspace:
             for parent in run.parents
             if self.project.versions[parent.id, parent.revision].kind == ObjectKind.DATASET
         )
-        self.activate_dataset(dataset.id, dataset.revision)
+        self.activate_dataset(dataset.id, dataset.revision, restore_mask=False)
         for parent in run.parents:
             if self.project.versions[parent.id, parent.revision].kind == ObjectKind.SEGMENTATION:
                 self.activate_mask(parent.id, parent.revision)

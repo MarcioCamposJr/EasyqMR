@@ -12,6 +12,19 @@ from PySide6.QtWidgets import (
 
 from easyqmr.application.project import ObjectKind
 
+OBSERVATION_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def dataset_roots(project):
+    datasets = project.items(ObjectKind.DATASET)
+    grouped_sources = {
+        source["id"]
+        for node in datasets
+        for source in node.payload.metadata.get("SourceDatasets", [])
+        if isinstance(source, dict) and "id" in source
+    }
+    return [node for node in datasets if node.id not in grouped_sources]
+
 
 def thumbnail(node, size=36, *, observation=0):
     payload = node.payload
@@ -65,17 +78,22 @@ class ObjectBrowser(QTreeWidget):
         self._signature = None
 
     def object_ids(self):
-        return [
-            item.data(0, Qt.ItemDataRole.UserRole)
-            for item in self.selectedItems()
-            if item.data(0, Qt.ItemDataRole.UserRole)
-        ]
+        return list(
+            dict.fromkeys(
+                item.data(0, Qt.ItemDataRole.UserRole)
+                for item in self.selectedItems()
+                if item.data(0, Qt.ItemDataRole.UserRole)
+            )
+        )
 
-    def select_object(self, object_id):
+    def select_object(self, object_id, *, observation=None):
         iterator = QTreeWidgetItemIterator(self)
         while iterator.value():
             item = iterator.value()
-            if item.data(0, Qt.ItemDataRole.UserRole) == object_id:
+            if (
+                item.data(0, Qt.ItemDataRole.UserRole) == object_id
+                and item.data(0, OBSERVATION_ROLE) == observation
+            ):
                 self.blockSignals(True)
                 self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
                 self.scrollToItem(item)
@@ -100,10 +118,17 @@ class ObjectBrowser(QTreeWidget):
         self._signature = signature
         large_previews = stage == "preparation" and side == "outputs"
         self.setIconSize(QSize(72, 72) if large_previews else QSize(16, 16))
-        self.setColumnWidth(0, 260 if large_previews else 175)
-        selected = set(self.object_ids())
+        self.setColumnWidth(0, 260 if large_previews else 210 if side == "inputs" else 175)
+        selected = {
+            (item.data(0, Qt.ItemDataRole.UserRole), item.data(0, OBSERVATION_ROLE))
+            for item in self.selectedItems()
+        }
         current = self.currentItem()
-        current_id = current.data(0, Qt.ItemDataRole.UserRole) if current else None
+        current_key = (
+            (current.data(0, Qt.ItemDataRole.UserRole), current.data(0, OBSERVATION_ROLE))
+            if current
+            else None
+        )
         self.blockSignals(True)
         self.clear()
 
@@ -127,10 +152,54 @@ class ObjectBrowser(QTreeWidget):
                 )
             if stale:
                 item.setForeground(1, QColor("#e2b277"))
-            if node.id == current_id:
+            if (node.id, None) == current_key:
                 self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
-            item.setSelected(node.id in selected)
+            item.setSelected((node.id, None) in selected)
             return item
+
+        def add_datasets():
+            datasets = dataset_roots(project)
+            sets = [
+                node
+                for node in datasets
+                if (node.payload.observation_count > 1 or "SourceDatasets" in node.payload.metadata)
+            ]
+            set_ids = {node.id for node in sets}
+            individual = [node for node in datasets if node.id not in set_ids]
+            if sets:
+                group = QTreeWidgetItem(self, ["Image sets"])
+                for node in sets:
+                    parent = add_node(group, node)
+                    count = node.payload.observation_count
+                    parent.setText(0, f"{node.name}\n{count} images · shared ROIs")
+                    parent.setToolTip(
+                        0, f"{node.name}\nROIs belong to this set and apply to all {count} images."
+                    )
+                    sources = node.payload.metadata.get("ObservationSources", [])
+                    for observation in range(count):
+                        caption = (
+                            f"Image {observation + 1}\n"
+                            f"{node.payload.observation_label(observation)}"
+                        )
+                        child = QTreeWidgetItem(parent, [caption])
+                        child.setData(0, Qt.ItemDataRole.UserRole, node.id)
+                        child.setData(0, OBSERVATION_ROLE, observation)
+                        child.setIcon(0, thumbnail(node, observation=observation))
+                        source = (
+                            sources[observation].get("label", "")
+                            if observation < len(sources)
+                            else ""
+                        )
+                        child.setToolTip(0, f"{caption}\n{source}\nUses the ROI of {node.name}.")
+                        if (node.id, observation) == current_key:
+                            self.setCurrentItem(
+                                child, 0, QItemSelectionModel.SelectionFlag.NoUpdate
+                            )
+                        child.setSelected((node.id, observation) in selected)
+            if individual:
+                group = QTreeWidgetItem(self, ["Individual images"])
+                for node in individual:
+                    add_node(group, node)
 
         if side == "outputs" and stage == "quantification":
             for run in project.items(ObjectKind.FIT):
@@ -153,6 +222,9 @@ class ObjectBrowser(QTreeWidget):
                 ("analysis", "outputs"): [(ObjectKind.RESULT, "Analysis results")],
             }[stage, side]
             for kind, title in kinds:
+                if kind == ObjectKind.DATASET:
+                    add_datasets()
+                    continue
                 group = QTreeWidgetItem(self, [title])
                 for node in project.items(kind):
                     add_node(group, node)

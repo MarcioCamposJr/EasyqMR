@@ -50,7 +50,7 @@ def edit_parameters(acquisition, rows):
     keys = set().union(*(row.keys() for row in clean))
     complete = {
         key: np.array([row[key] for row in clean])
-        for key in keys
+        for key in sorted(keys)
         if all(key in row for row in clean)
     }
     return replace(

@@ -178,10 +178,10 @@ class SegmentationPanel(QWidget):
             "fill holes": "Fill holes",
         }
         descriptions = {
-            "threshold": "Preview an intensity range in the current observation, "
-            "then save it as a new segment.",
-            "rectangle": "Drag a rectangle in a source image to create a new segment. "
-            "Choose whether to include the current slice or all slices.",
+            "threshold": "Use the displayed image to define a threshold ROI. "
+            "The saved ROI applies to all images in this set.",
+            "rectangle": "Draw a shared ROI on any image in the set. "
+            "Slice extent controls spatial slices; the ROI applies to all images.",
             "dilate": "Expand the active segment by one voxel, respecting its slice extent.",
             "erode": "Shrink the active segment by one voxel, respecting its slice extent.",
             "fill holes": "Fill enclosed holes, respecting the segment's slice extent.",

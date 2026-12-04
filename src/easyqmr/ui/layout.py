@@ -215,7 +215,7 @@ class WorkspaceView(QWidget):
         self.echo_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.echo_combo.currentIndexChanged.connect(controller.render)
+        self.echo_combo.currentIndexChanged.connect(controller.select_observation)
         data_layout.addWidget(self.echo_combo)
         self.protocol_button = QPushButton("Acquisition parameters…")
         self.protocol_button.clicked.connect(lambda: controller.project_actions.edit_protocol())
