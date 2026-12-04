@@ -4,33 +4,50 @@ build-backend = "hatchling.build"
 
 [project]
 name = "easyqmr"
-version = "0.0.0"
+version = "0.2.0.dev0"
 authors = [
   { name="Marcio Campos", email="marcio.campos6@gmail.com" },
 ]
-description = "A small example package"
+description = "Quantitative MRI research workstation with reproducible T2 mapping"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "matplotlib",
-    "pyqt5",
-    "qtpy",
-    "nibabel",
-    "dipy",
-    "pydicom",
-    "opencv-python-headless",
-    "SimpleITK"
+    "numpy>=1.26,<3",
+    "scipy>=1.12,<2",
+    "nibabel>=5.2,<6",
+    "pydicom>=3,<4",
 ]
 
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.7,<7", "matplotlib>=3.8,<4"]
+dev = ["pytest>=8,<10", "ruff>=0.9,<1", "build>=1.2,<2"]
+# Original preprocessing experiments are retained, outside the new workflow.
+legacy = ["PyQt5>=5.15,<6", "qtpy>=2.4,<3", "dipy>=1.9,<2", "opencv-python-headless>=4.9,<5", "SimpleITK>=2.3,<3", "matplotlib>=3.8,<4", "Pillow>=10,<13"]
 
 [project.urls]
-"Homepage" = "https://github.com/pypa/sampleproject"
-"Bug Tracker" = "https://github.com/pypa/sampleproject/issues"
+"Homepage" = "https://github.com/MarcioCamposJr/EasyqMR"
+"Bug Tracker" = "https://github.com/MarcioCamposJr/EasyqMR/issues"
 
 [project.scripts]
 easyqmr = "easyqmr.main:main"
+easyqmr-map = "easyqmr.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/easyqmr"]
+exclude = ["**/.idea/**", "**/Test/**", "**/__pycache__/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+include = ["src/easyqmr/core/**/*.py", "src/easyqmr/io/**/*.py", "src/easyqmr/application/**/*.py", "src/easyqmr/ui/**/*.py", "src/easyqmr/cli.py", "src/easyqmr/main.py", "src/easyqmr/__init__.py", "src/easyqmr/__main__.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,84 @@
+import numpy as np
+import pydicom
+import pytest
+from pydicom.dataset import FileDataset, FileMetaDataset
+from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
+
+from easyqmr.application.analysis import analyze
+from easyqmr.io.dicom import load_dicom
+
+
+@pytest.fixture
+def dicom_directory(tmp_path):
+    study, series, frame = generate_uid(), generate_uid(), generate_uid()
+    for z in [1, 0]:
+        for te in [60, 10, 30, 90]:
+            meta = FileMetaDataset()
+            meta.TransferSyntaxUID = ExplicitVRLittleEndian
+            meta.MediaStorageSOPClassUID = MRImageStorage
+            meta.MediaStorageSOPInstanceUID = generate_uid()
+            path = tmp_path / f"slice{z}-te{te}.dcm"
+            ds = FileDataset(str(path), {}, file_meta=meta, preamble=b"\0" * 128)
+            ds.SOPClassUID = MRImageStorage
+            ds.SOPInstanceUID = meta.MediaStorageSOPInstanceUID
+            ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study, series, frame
+            ds.PatientName = "PRIVATE^SUBJECT"
+            ds.Modality = "MR"
+            ds.ImageType = ["ORIGINAL", "PRIMARY", "M"]
+            ds.ImagePositionPatient = [10, 20, 30 + z * 4]
+            ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+            ds.PixelSpacing = [2, 3]
+            ds.SliceThickness = 4
+            ds.EchoTime = te
+            ds.RepetitionTime = 3000
+            ds.FlipAngle = 90
+            ds.Rows, ds.Columns = 4, 5
+            ds.SamplesPerPixel = 1
+            ds.PhotometricInterpretation = "MONOCHROME2"
+            ds.BitsAllocated, ds.BitsStored, ds.HighBit = 16, 16, 15
+            ds.PixelRepresentation = 0
+            # Include a spatial gradient so transposition errors are detectable.
+            s0 = 10000 + np.arange(20).reshape(4, 5) * 100
+            pixels = np.rint(s0 * np.exp(-te / 80)).astype(np.uint16)
+            ds.PixelData = pixels.tobytes()
+            ds.save_as(path, enforce_file_format=True)
+    return tmp_path
+
+
+def test_dicom_geometry_scaling_and_t2(dicom_directory):
+    series = load_dicom(dicom_directory)
+    assert series.data.shape == (5, 4, 2, 4)
+    np.testing.assert_array_equal(series.echo_times_ms, [10, 30, 60, 90])
+    expected_affine = [[-3, 0, 0, -10], [0, -2, 0, -20], [0, 0, 4, 30], [0, 0, 0, 1]]
+    np.testing.assert_allclose(series.affine, expected_affine)
+    ds = pydicom.dcmread(dicom_directory / "slice0-te10.dcm")
+    np.testing.assert_array_equal(series.data[:, :, 0, 0], ds.pixel_array.T)
+    result = analyze(series)
+    np.testing.assert_allclose(result.result.t2_ms, 80, rtol=0.001)
+    assert "PRIVATE" not in str(result.report)
+
+
+@pytest.mark.parametrize(
+    "change,match",
+    [
+        ({"SeriesInstanceUID": generate_uid()}, "mixed series"),
+        ({"ImageOrientationPatient": [0, 1, 0, 1, 0, 0]}, "orientation"),
+        ({"RepetitionTime": 4000}, "TR"),
+        ({"NumberOfFrames": 2}, "single-frame"),
+        ({"ImageType": ["ORIGINAL", "PRIMARY", "P"]}, "magnitude"),
+    ],
+)
+def test_rejects_incompatible_dicom(dicom_directory, change, match):
+    path = dicom_directory / "slice1-te90.dcm"
+    ds = pydicom.dcmread(path)
+    for key, value in change.items():
+        setattr(ds, key, value)
+    ds.save_as(path, enforce_file_format=True)
+    with pytest.raises(ValueError, match=match):
+        load_dicom(dicom_directory)
+
+
+def test_missing_echo_is_rejected(dicom_directory):
+    (dicom_directory / "slice1-te90.dcm").unlink()
+    with pytest.raises(ValueError, match="complete set"):
+        load_dicom(dicom_directory)

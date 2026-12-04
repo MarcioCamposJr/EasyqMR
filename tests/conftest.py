@@ -1,0 +1,28 @@
+import nibabel as nib
+import numpy as np
+import pytest
+
+from easyqmr.core.t2 import signal_model
+from easyqmr.io.series import EchoSeries
+
+
+@pytest.fixture
+def echo_times():
+    return np.array([10.0, 30.0, 60.0, 90.0, 120.0])
+
+
+@pytest.fixture
+def series(echo_times):
+    t2 = np.linspace(35, 180, 24).reshape(4, 3, 2)
+    data = signal_model(echo_times, 1200, t2[..., None])
+    affine = np.array([[2, 0, 0, -15], [0, 3, 0, 20], [0, 0, 4, 8], [0, 0, 0, 1.0]])
+    return EchoSeries(data, affine, echo_times, (), "synthetic")
+
+
+@pytest.fixture
+def nifti_path(tmp_path, series):
+    path = tmp_path / "input.nii.gz"
+    image = nib.Nifti1Image(series.data, series.affine)
+    image.header.set_xyzt_units("mm")
+    nib.save(image, path)
+    return path
