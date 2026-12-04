@@ -410,7 +410,7 @@ class WorkspaceView(QWidget):
         self.output_dock.setWidget(self.output_browser)
         controller.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.output_dock)
         controller.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
-        controller.resizeDocks([self.output_dock], [245], Qt.Orientation.Horizontal)
+        controller.resizeDocks([self.output_dock], [340], Qt.Orientation.Horizontal)
 
     def _number(self, minimum, maximum, value, suffix, decimals):
         widget = QDoubleSpinBox()

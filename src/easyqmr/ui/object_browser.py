@@ -1,7 +1,7 @@
 """The same project objects appear as inputs and outputs across workspaces."""
 
 import numpy as np
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from easyqmr.application.project import ObjectKind
 
 
-def thumbnail(node):
+def thumbnail(node, size=36):
     payload = node.payload
     if node.kind == ObjectKind.DATASET:
         data = payload.observations[..., 0]
@@ -34,7 +34,7 @@ def thumbnail(node):
             if occupied.size:
                 index = int(occupied[len(occupied) // 2])
     plane = np.take(data, index, axis=axis).T[::-1]
-    step = max(1, max(plane.shape) // 40)
+    step = max(1, max(plane.shape) // max(size, 40))
     plane = plane[::step, ::step]
     finite = plane[np.isfinite(plane)]
     if node.kind == ObjectKind.SEGMENTATION:
@@ -50,7 +50,7 @@ def thumbnail(node):
         values.shape[1],
         QImage.Format.Format_Grayscale8,
     ).copy()
-    return QIcon(QPixmap.fromImage(image).scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio))
+    return QIcon(QPixmap.fromImage(image).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio))
 
 
 class ObjectBrowser(QTreeWidget):
@@ -98,6 +98,9 @@ class ObjectBrowser(QTreeWidget):
         if signature == self._signature:
             return
         self._signature = signature
+        large_previews = stage == "preparation" and side == "outputs"
+        self.setIconSize(QSize(72, 72) if large_previews else QSize(16, 16))
+        self.setColumnWidth(0, 260 if large_previews else 175)
         selected = set(self.object_ids())
         current = self.currentItem()
         current_id = current.data(0, Qt.ItemDataRole.UserRole) if current else None
@@ -113,7 +116,9 @@ class ObjectBrowser(QTreeWidget):
                 name += "\n" + node.payload.location_label
             item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
             item.setData(0, Qt.ItemDataRole.UserRole, node.id)
-            item.setIcon(0, thumbnail(node))
+            item.setIcon(0, thumbnail(node, 72 if large_previews else 36))
+            if large_previews and node.kind == ObjectKind.SEGMENTATION:
+                item.setSizeHint(0, QSize(260, 84))
             item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
             if node.kind == ObjectKind.SEGMENTATION:
                 source = project.get(node.parents[0].id).name if node.parents else "Unknown source"
