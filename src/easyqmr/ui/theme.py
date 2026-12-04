@@ -62,6 +62,13 @@ QPushButton#primary:hover { background: #417f76; }
 QPushButton:disabled, QToolButton:disabled {
     background: #282b30; color: #737b85; border-color: #34383e;
 }
+QWidget#segmentationEditor { background: #23262a; }
+QToolButton#segmentEffect { background: #292d32; border-color: #3d444b; padding: 4px; }
+QToolButton#segmentEffect:hover { background: #353d43; border-color: #7b929b; }
+QToolButton#segmentEffect:checked { background: #2b4947; border-color: #69c7bc; color: #d7f4ed; }
+QToolButton#segmentEffect:disabled { background: #25282c; color: #68717b; border-color: #30363c; }
+QLabel#effectTitle { font-size: 15px; font-weight: 600; color: #e2e8ed; }
+QFrame#segmentDivider { color: #3d444b; }
 QDoubleSpinBox, QComboBox, QLineEdit {
     background: #1c1f23; border: 1px solid #41464e; border-radius: 3px;
     padding: 5px; min-height: 18px;

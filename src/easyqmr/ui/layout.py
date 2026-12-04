@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTabBar,
     QTableWidget,
     QTabWidget,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from easyqmr.core.models import MODELS
 from easyqmr.ui.object_browser import ObjectBrowser
+from easyqmr.ui.segmentation_panel import SegmentationPanel
 from easyqmr.ui.vtk_chart import DecayViewer, DistributionViewer
 from easyqmr.ui.vtk_image import ImageViewer
 
@@ -182,12 +184,6 @@ class WorkspaceView(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
-        self.nifti_button = QPushButton("Open NIfTI dataset")
-        self.dicom_button = QPushButton("Open DICOM series")
-        self.nifti_button.clicked.connect(controller.open_nifti)
-        self.dicom_button.clicked.connect(controller.open_dicom)
-        layout.addWidget(self.nifti_button)
-        layout.addWidget(self.dicom_button)
         self.source_label = label("No acquisition loaded", "muted")
         self.source_label.setWordWrap(True)
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -284,51 +280,10 @@ class WorkspaceView(QWidget):
         self.mask_label = label("Region: full volume", "muted")
         self.mask_label.setWordWrap(True)
         region_layout.addWidget(self.mask_label)
-        self.mask_button = QPushButton("Import binary mask")
         self.clear_mask_button = QPushButton("Use full volume")
-        self.mask_button.clicked.connect(controller.open_mask)
         self.clear_mask_button.clicked.connect(controller.clear_mask)
-        region_layout.addWidget(self.mask_button)
         region_layout.addWidget(self.clear_mask_button)
-        self.preparation_tools = QWidget()
-        prep = QVBoxLayout(self.preparation_tools)
-        prep.setContentsMargins(0, 6, 0, 0)
-        self.threshold_lower = self._number(-1e12, 1e12, 1, "", 3)
-        self.threshold_upper = self._number(-1e12, 1e12, 1000, "", 3)
-        # Threshold controls do not change an existing fitting configuration.
-        self.threshold_lower.valueChanged.disconnect()
-        self.threshold_upper.valueChanged.disconnect()
-        bounds = QFormLayout()
-        bounds.addRow("Lower signal", self.threshold_lower)
-        bounds.addRow("Upper signal", self.threshold_upper)
-        prep.addLayout(bounds)
-        self.create_threshold_button = QPushButton("Create threshold ROI")
-        self.create_threshold_button.clicked.connect(
-            lambda: controller.project_actions.create_threshold()
-        )
-        prep.addWidget(self.create_threshold_button)
-        self.region_scope = QComboBox()
-        self.region_scope.addItems(["Current slice", "All slices"])
-        prep.addWidget(self.region_scope)
-        self.rectangle_button = QPushButton("Draw rectangle ROI")
-        self.rectangle_button.clicked.connect(lambda: controller.set_interaction_mode("rectangle"))
-        prep.addWidget(self.rectangle_button)
-        self.mask_edit_buttons = {}
-        for operation, text in [
-            ("dilate", "Dilate (1 voxel)"),
-            ("erode", "Erode (1 voxel)"),
-            ("fill holes", "Fill holes"),
-            ("undo", "Undo edit"),
-            ("redo", "Redo edit"),
-        ]:
-            button = QPushButton(text)
-            button.clicked.connect(
-                lambda checked=False, action=operation: controller.project_actions.edit_mask(action)
-            )
-            prep.addWidget(button)
-            self.mask_edit_buttons[operation] = button
-        region_layout.addWidget(self.preparation_tools)
-        hint = label("The mask must match the acquisition matrix and geometry.", "muted")
+        hint = label("Select a segmentation in Inputs, or use the full volume.", "muted")
         hint.setWordWrap(True)
         region_layout.addWidget(hint)
         region_layout.addStretch()
@@ -351,9 +306,7 @@ class WorkspaceView(QWidget):
         self.export_statistics_button.clicked.connect(
             lambda: controller.project_actions.export_statistics()
         )
-        self.import_map_button = QPushButton("Import quantitative map…")
-        self.import_map_button.clicked.connect(lambda: controller.project_actions.import_map())
-        for button in (self.analyze_button, self.export_statistics_button, self.import_map_button):
+        for button in (self.analyze_button, self.export_statistics_button):
             analysis_layout.addWidget(button)
         layout.addWidget(self.analysis_tools)
         self.progress = QProgressBar()
@@ -414,7 +367,11 @@ class WorkspaceView(QWidget):
         self.statistics_table.setEditTriggers(self.statistics_table.EditTrigger.NoEditTriggers)
         statistics_layout.addWidget(self.statistics_table)
         tabs.addTab(self.statistics_page, "ROI statistics")
-        self.inspection_dock.setWidget(tabs)
+        self.segmentation_panel = SegmentationPanel(controller)
+        self.inspection_stack = QStackedWidget()
+        self.inspection_stack.addWidget(self.segmentation_panel)
+        self.inspection_stack.addWidget(tabs)
+        self.inspection_dock.setWidget(self.inspection_stack)
         controller.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.inspection_dock)
         controller.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         controller.resizeDocks([self.acquisition_dock], [285], Qt.Orientation.Horizontal)

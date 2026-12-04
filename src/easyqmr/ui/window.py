@@ -70,15 +70,21 @@ class MainWindow(QMainWindow):
             action.triggered.connect(callback)
             menu.addAction(action)
         menu.addSeparator()
-        for title, shortcut, callback in [
-            ("Open NIfTI…", "Ctrl+O", self.open_nifti),
-            ("Open DICOM…", "Ctrl+D", self.open_dicom),
-            ("Export analysis…", "Ctrl+E", self.export_results),
+        for name, title, shortcut, callback in [
+            ("import_nifti_action", "Import NIfTI…", "Ctrl+O", self.open_nifti),
+            ("import_dicom_action", "Import DICOM…", "Ctrl+D", self.open_dicom),
+            ("import_mask_action", "Import segmentation…", "", self.open_mask),
+            ("import_map_action", "Import quantitative map…", "", self.project_actions.import_map),
         ]:
             action = QAction(title, self)
             action.setShortcut(shortcut)
             action.triggered.connect(callback)
             menu.addAction(action)
+            setattr(self, name, action)
+        menu.addSeparator()
+        action = menu.addAction("Export analysis…")
+        action.setShortcut("Ctrl+E")
+        action.triggered.connect(self.export_results)
         about = self.menuBar().addMenu("Help")
         action = about.addAction("About EasyqMR")
         action.triggered.connect(
@@ -98,6 +104,12 @@ class MainWindow(QMainWindow):
         history.triggered.connect(self.project_actions.show_history)
 
     def set_interaction_mode(self, mode):
+        self.view.tool_group.setExclusive(False)
+        for name, button in self.view.tool_buttons.items():
+            button.setChecked(name == mode)
+        self.view.tool_group.setExclusive(True)
+        if mode != "rectangle":
+            self.view.segmentation_panel.clear_rectangle()
         for viewer in (
             self.view.source_view,
             self.view.map_view,
@@ -165,25 +177,28 @@ class MainWindow(QMainWindow):
             == self.workspace.project.get(self.workspace.mask_id).revision
         )
         for widget in [
-            self.view.nifti_button,
-            self.view.dicom_button,
+            self.import_nifti_action,
+            self.import_dicom_action,
+            self.import_map_action,
             self.view.demo_button,
             self.view.input_browser,
             self.view.output_browser,
             self.view.workspace_tabs,
             self.view.protocol_button,
-            self.view.import_map_button,
         ]:
             widget.setEnabled(not busy)
         self.view.protocol_button.setEnabled(loaded and not busy and current)
         self.view.parameter_panel.setEnabled(fitting and not busy and current)
-        self.view.mask_button.setEnabled(loaded and not busy)
+        self.import_mask_action.setEnabled(loaded and not busy and current)
         self.view.clear_mask_button.setEnabled(
             loaded and not busy and self.workspace.mask_id is not None
         )
-        self.view.preparation_tools.setEnabled(loaded and not busy and current)
-        for button in self.view.mask_edit_buttons.values():
-            button.setEnabled(self.workspace.mask_id is not None and not busy)
+        self.view.segmentation_panel.update_state(
+            enabled=loaded and not busy and current,
+            mask_id=self.workspace.mask_id,
+            editor=self.project_actions.editor,
+            description=self.mask_description(),
+        )
         try:
             self.fitting_options()
             valid_options = True
@@ -378,8 +393,8 @@ class MainWindow(QMainWindow):
         volume = acquisition.observations[..., 0]
         finite = volume[np.isfinite(volume) & (volume > 0)]
         if finite.size:
-            self.view.threshold_lower.setValue(float(np.percentile(finite, 5)))
-            self.view.threshold_upper.setValue(float(np.max(finite)))
+            self.view.segmentation_panel.threshold_lower.setValue(float(np.percentile(finite, 5)))
+            self.view.segmentation_panel.threshold_upper.setValue(float(np.max(finite)))
         self.view.mask_label.setText(self.mask_description())
         if not keep_analysis:
             self.invalidate()

@@ -1,0 +1,206 @@
+"""Contextual segmentation effects and their options for Image Preparation."""
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from easyqmr.ui.icons import tool_icon
+
+
+class SegmentationPanel(QWidget):
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+        self.setObjectName("segmentationEditor")
+        self.current_effect = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        caption = QLabel("ACTIVE SEGMENT")
+        caption.setObjectName("section")
+        header.addWidget(caption)
+        self.segment_label = QLabel("No segment selected")
+        self.segment_label.setTextFormat(Qt.TextFormat.PlainText)
+        header.addWidget(self.segment_label, 1)
+        self.history_buttons = {}
+        for name, shortcut in [("undo", "Ctrl+Z"), ("redo", "Ctrl+Shift+Z")]:
+            button = QToolButton()
+            button.setIcon(tool_icon(name))
+            button.setIconSize(QSize(20, 20))
+            button.setAccessibleName(name.title() + " segmentation edit")
+            button.setToolTip(f"{name.title()} segmentation edit ({shortcut})")
+            button.setShortcut(shortcut)
+            button.clicked.connect(
+                lambda checked=False, operation=name: controller.project_actions.edit_mask(
+                    operation
+                )
+            )
+            self.history_buttons[name] = button
+            header.addWidget(button)
+        layout.addLayout(header)
+
+        body = QHBoxLayout()
+        body.setSpacing(18)
+        palette = QWidget()
+        palette.setFixedWidth(294)
+        palette_layout = QVBoxLayout(palette)
+        palette_layout.setContentsMargins(0, 0, 0, 0)
+        palette_layout.setSpacing(6)
+        self.effect_group = QButtonGroup(self)
+        self.effect_buttons = {}
+        for heading, effects in [
+            ("CREATE", [("threshold", "Threshold"), ("rectangle", "Rectangle")]),
+            ("REFINE", [("dilate", "Dilate"), ("erode", "Erode"), ("fill holes", "Fill holes")]),
+        ]:
+            title = QLabel(heading)
+            title.setObjectName("section")
+            palette_layout.addWidget(title)
+            row = QGridLayout()
+            row.setSpacing(5)
+            for index, (name, text) in enumerate(effects):
+                button = QToolButton()
+                button.setObjectName("segmentEffect")
+                button.setText(text)
+                button.setAccessibleName(text)
+                button.setIcon(tool_icon(name))
+                button.setIconSize(QSize(24, 24))
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+                button.setCheckable(True)
+                button.setFixedSize(94, 61)
+                button.clicked.connect(
+                    lambda checked=False, effect=name: self.select_effect(effect)
+                )
+                self.effect_group.addButton(button)
+                self.effect_buttons[name] = button
+                row.addWidget(button, 0, index)
+            row.setColumnMinimumWidth(2, 94)
+            palette_layout.addLayout(row)
+        palette_layout.addStretch()
+        body.addWidget(palette)
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setObjectName("segmentDivider")
+        body.addWidget(divider)
+
+        options = QVBoxLayout()
+        options.setSpacing(8)
+        self.effect_title = QLabel()
+        self.effect_title.setObjectName("effectTitle")
+        options.addWidget(self.effect_title)
+        self.description = QLabel()
+        self.description.setWordWrap(True)
+        self.description.setObjectName("muted")
+        options.addWidget(self.description)
+        self.options = QStackedWidget()
+        self.options.addWidget(QWidget())
+        threshold_page = QWidget()
+        bounds = QFormLayout(threshold_page)
+        bounds.setContentsMargins(0, 0, 0, 0)
+        self.threshold_lower = self._number(1)
+        self.threshold_upper = self._number(1000)
+        bounds.addRow("Lower intensity", self.threshold_lower)
+        bounds.addRow("Upper intensity", self.threshold_upper)
+        self.options.addWidget(threshold_page)
+        rectangle_page = QWidget()
+        rectangle_layout = QFormLayout(rectangle_page)
+        rectangle_layout.setContentsMargins(0, 0, 0, 0)
+        self.region_scope = QComboBox()
+        self.region_scope.addItems(["Current slice", "All slices"])
+        rectangle_layout.addRow("Slice extent", self.region_scope)
+        self.options.addWidget(rectangle_page)
+        options.addWidget(self.options)
+        options.addStretch()
+        self.apply_button = QPushButton("Create segment")
+        self.apply_button.setObjectName("primary")
+        self.apply_button.clicked.connect(self.apply)
+        footer = QHBoxLayout()
+        footer.addWidget(self.apply_button)
+        footer.addStretch()
+        options.addLayout(footer)
+        body.addLayout(options, 1)
+        layout.addLayout(body, 1)
+        self.select_effect("threshold", activate=False)
+
+    @staticmethod
+    def _number(value):
+        widget = QDoubleSpinBox()
+        widget.setRange(-1e12, 1e12)
+        widget.setDecimals(3)
+        widget.setValue(value)
+        widget.setMaximumWidth(210)
+        return widget
+
+    def select_effect(self, name, *, activate=True):
+        self.current_effect = name
+        self.effect_buttons[name].setChecked(True)
+        titles = {
+            "threshold": "Threshold",
+            "rectangle": "Rectangle",
+            "dilate": "Dilate",
+            "erode": "Erode",
+            "fill holes": "Fill holes",
+        }
+        descriptions = {
+            "threshold": "Create a new segment from an intensity range in the current observation. "
+            "Apply the range to the full volume.",
+            "rectangle": "Drag a rectangle in a source image to create a new segment. "
+            "Choose whether to include the current slice or all slices.",
+            "dilate": "Expand the active segment by one voxel in 3D.",
+            "erode": "Shrink the active segment by one voxel in 3D.",
+            "fill holes": "Fill enclosed holes in the active segment in 3D.",
+        }
+        for key, button in self.effect_buttons.items():
+            button.setToolTip(descriptions[key])
+        self.effect_title.setText(titles[name])
+        self.description.setText(descriptions[name])
+        self.options.setCurrentIndex({"threshold": 1, "rectangle": 2}.get(name, 0))
+        self.apply_button.setVisible(name != "rectangle")
+        self.apply_button.setText("Create segment" if name == "threshold" else "Apply to segment")
+        if activate:
+            self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
+            self.controller._update_controls()
+
+    def clear_rectangle(self):
+        if self.current_effect == "rectangle":
+            self.effect_group.setExclusive(False)
+            self.effect_buttons["rectangle"].setChecked(False)
+            self.effect_group.setExclusive(True)
+            self.current_effect = None
+            self.effect_title.setText("Choose a segmentation tool")
+            self.description.setText("Create a new segment or select one in Outputs to refine it.")
+            self.options.setCurrentIndex(0)
+            self.apply_button.hide()
+
+    def update_state(self, *, enabled, mask_id, editor, description):
+        self.setEnabled(enabled)
+        self.segment_label.setText(
+            description.removeprefix("Region: ") if mask_id else "No segment selected"
+        )
+        for name in ("dilate", "erode", "fill holes"):
+            self.effect_buttons[name].setEnabled(bool(mask_id))
+        self.apply_button.setEnabled(self.current_effect == "threshold" or bool(mask_id))
+        self.history_buttons["undo"].setEnabled(bool(editor.undo_states.get(mask_id)))
+        self.history_buttons["redo"].setEnabled(bool(editor.redo_states.get(mask_id)))
+
+    def apply(self):
+        try:
+            if self.current_effect == "threshold":
+                self.controller.project_actions.create_threshold()
+            elif self.current_effect in ("dilate", "erode", "fill holes"):
+                self.controller.project_actions.edit_mask(self.current_effect)
+        except ValueError as error:
+            self.controller._show_error(str(error))

@@ -55,11 +55,20 @@ class ProjectActions:
         stage = ("preparation", "quantification", "analysis")[index]
         self.state.stage = stage
         view = self.window.view
-        view.preparation_tools.setVisible(stage == "preparation")
+        if stage != "preparation" and view.source_view.mode == "rectangle":
+            self.window.set_interaction_mode("cursor")
         view.acquisition_tabs.setTabVisible(1, stage == "quantification")
-        view.acquisition_tabs.setTabVisible(2, stage != "analysis")
+        view.acquisition_tabs.setTabVisible(2, stage == "quantification")
         if stage == "quantification":
             view.acquisition_tabs.setCurrentIndex(1)
+        else:
+            view.acquisition_tabs.setCurrentIndex(0)
+        view.inspection_stack.setCurrentWidget(
+            view.segmentation_panel if stage == "preparation" else view.inspection_tabs
+        )
+        view.inspection_dock.setWindowTitle(
+            "Segmentation editor" if stage == "preparation" else "Quantitative inspection"
+        )
         view.analysis_tools.setVisible(stage == "analysis")
         view.run_button.setVisible(stage == "quantification")
         view.probe_button.setVisible(stage == "quantification")
@@ -220,14 +229,15 @@ class ProjectActions:
         mask = threshold_mask(
             self.state.acquisition,
             max(0, view.echo_combo.currentIndex()),
-            view.threshold_lower.value(),
-            view.threshold_upper.value(),
+            view.segmentation_panel.threshold_lower.value(),
+            view.segmentation_panel.threshold_upper.value(),
         )
         self.state.set_mask(
             mask,
             f"Threshold ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
             method=f"threshold observation {view.echo_combo.currentIndex()}, "
-            f"range [{view.threshold_lower.value()}, {view.threshold_upper.value()}]",
+            f"range [{view.segmentation_panel.threshold_lower.value()}, "
+            f"{view.segmentation_panel.threshold_upper.value()}]",
         )
         self.window.display_mask()
         self.refresh(changed=True)
@@ -245,13 +255,14 @@ class ProjectActions:
         slices = [slice(None)] * 3
         slices[remaining[0]] = slice(x0, x1 + 1)
         slices[remaining[1]] = slice(y0, y1 + 1)
-        slices[axis] = slice(None) if self.window.view.region_scope.currentIndex() == 1 else fixed
+        all_slices = self.window.view.segmentation_panel.region_scope.currentIndex() == 1
+        slices[axis] = slice(None) if all_slices else fixed
         mask[tuple(slices)] = True
         self.state.set_mask(
             mask,
             f"Rectangle ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
             method=f"rectangle axis {axis}, [{x0}, {y0}] to [{x1}, {y1}], "
-            f"scope {'all slices' if self.window.view.region_scope.currentIndex() == 1 else fixed}",
+            f"scope {'all slices' if all_slices else fixed}",
         )
         self.window.view.tool_buttons["cursor"].click()
         self.window.display_mask()

@@ -52,7 +52,7 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window
     window.view.confirm_sequence.setChecked(True)
     assert window.view.run_button.isEnabled()
     window.run_analysis()
-    assert not window.view.nifti_button.isEnabled()
+    assert not window.import_nifti_action.isEnabled()
     assert not window.view.run_button.isEnabled()
     wait_for_task(window)
     assert window.workspace.analysis is not None
@@ -86,7 +86,7 @@ def test_cancel_does_not_publish_partial_result(window, series):
     wait_for_task(window)
     assert received == []
     assert window.workspace.analysis is None
-    assert window.view.nifti_button.isEnabled()
+    assert window.import_nifti_action.isEnabled()
 
 
 def test_replacing_inputs_and_masks_clears_results(window, series):
@@ -109,12 +109,12 @@ def test_failure_recovers_controls(window, monkeypatch):
     window._start_task(operation, lambda result: None, "Testing failure")
     wait_for_task(window)
     assert errors == ["Invalid input"]
-    assert window.view.nifti_button.isEnabled()
+    assert window.import_nifti_action.isEnabled()
 
 
 def test_english_ui_and_numeric_locale(window):
     assert window.view.run_button.text() == "Fit T2"
-    assert window.view.nifti_button.text() == "Open NIfTI dataset"
+    assert window.import_nifti_action.text() == "Import NIfTI…"
     assert window.view.min_t2.locale().decimalPoint() == "."
 
 

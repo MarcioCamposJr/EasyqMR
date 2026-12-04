@@ -229,7 +229,7 @@ def test_anatomical_acquisition_can_be_prepared_without_a_fitting_protocol(deskt
     window.set_acquisition(Acquisition(series.data[..., 0], series.affine), "Anatomy")
     assert window.workspace.series is None
     assert window.view.source_view._source is not None
-    assert window.view.create_threshold_button.isEnabled()
+    assert window.view.segmentation_panel.apply_button.isEnabled()
     window.project_actions.rectangle(0, 0, 1, 1)
     assert np.count_nonzero(window.workspace.mask) == 4
     window.view.workspace_tabs.setCurrentIndex(1)
