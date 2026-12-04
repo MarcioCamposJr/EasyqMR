@@ -53,10 +53,12 @@ class Workspace:
         self.analysis = None
         self.run_id = self.map_id = None
 
-    def set_mask(self, mask, name="Imported mask", method="imported"):
+    def set_mask(self, mask, name="Imported mask", method="imported", **location):
         self.mask = mask
         if mask is not None:
-            node = self.project.add_segmentation(self.dataset_id, mask, name, method=method)
+            node = self.project.add_segmentation(
+                self.dataset_id, mask, name, method=method, **location
+            )
             self.mask_id, self.mask_revision, self.mask = node.id, node.revision, node.payload.mask
         else:
             self.mask_id, self.mask_revision = None, None

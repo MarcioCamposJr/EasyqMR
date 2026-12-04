@@ -36,7 +36,8 @@ class MaskEditor:
         return True
 
     def morphology(self, mask_id, operation):
-        mask = self.project.get(mask_id, ObjectKind.SEGMENTATION).payload.mask
+        segmentation = self.project.get(mask_id, ObjectKind.SEGMENTATION).payload
+        mask = segmentation.mask
         functions = {
             "dilate": ndimage.binary_dilation,
             "erode": ndimage.binary_erosion,
@@ -44,7 +45,14 @@ class MaskEditor:
         }
         if operation not in functions:
             raise ValueError("Unknown mask operation.")
-        return self.apply(mask_id, functions[operation](mask), operation)
+        if segmentation.slice_index is not None:
+            slices = [slice(None)] * 3
+            slices[segmentation.plane_axis] = segmentation.slice_index
+            updated = mask.copy()
+            updated[tuple(slices)] = functions[operation](mask[tuple(slices)])
+        else:
+            updated = functions[operation](mask)
+        return self.apply(mask_id, updated, operation)
 
 
 def threshold_mask(acquisition, observation, lower, upper):
@@ -52,3 +60,19 @@ def threshold_mask(acquisition, observation, lower, upper):
         raise ValueError("Threshold limits must be finite and ordered.")
     volume = acquisition.observations[..., observation]
     return np.isfinite(volume) & (volume >= lower) & (volume <= upper)
+
+
+def rectangle_plane(shape, axis, index, bounds, all_slices, view_axis, view_index):
+    """Project a voxel-aligned box onto a plane without allocating a 3D draft."""
+    remaining = [value for value in range(3) if value != axis]
+    x0, y0, x1, y1 = bounds
+    ranges = [(0, size) for size in shape]
+    for dimension, low, high in [(remaining[0], x0, x1), (remaining[1], y0, y1)]:
+        ranges[dimension] = (max(0, min(low, high)), min(shape[dimension], max(low, high) + 1))
+    if not all_slices:
+        ranges[axis] = (index, index + 1)
+    plane_axes = [value for value in range(3) if value != view_axis]
+    mask = np.zeros(tuple(shape[value] for value in plane_axes), dtype=bool)
+    if ranges[view_axis][0] <= view_index < ranges[view_axis][1]:
+        mask[tuple(slice(*ranges[value]) for value in plane_axes)] = True
+    return mask

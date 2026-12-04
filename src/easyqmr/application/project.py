@@ -35,6 +35,42 @@ class Segmentation:
     opacity: float = 0.6
     visible: bool = True
     method: str = "imported"
+    plane_axis: int | None = None
+    slice_index: int | None = None
+    observation_index: int | None = None
+    focus_ijk: tuple[int, int, int] | None = None
+
+    def __post_init__(self):
+        for value in (self.plane_axis, self.slice_index, self.observation_index):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, (int, np.integer))
+            ):
+                raise ValueError("Segmentation locations require integer indices.")
+        if self.plane_axis is not None and self.plane_axis not in (0, 1, 2):
+            raise ValueError("Invalid segmentation plane axis.")
+        if self.slice_index is not None and (
+            self.plane_axis is None or not 0 <= self.slice_index < self.mask.shape[self.plane_axis]
+        ):
+            raise ValueError("Invalid segmentation slice index.")
+        if self.observation_index is not None and self.observation_index < 0:
+            raise ValueError("Invalid segmentation observation index.")
+        if self.focus_ijk is not None and (
+            len(self.focus_ijk) != 3
+            or any(
+                not isinstance(value, (int, np.integer)) or not 0 <= value < size
+                for value, size in zip(self.focus_ijk, self.mask.shape, strict=True)
+            )
+        ):
+            raise ValueError("Invalid segmentation focus voxel.")
+
+    @property
+    def location_label(self):
+        if self.plane_axis is None:
+            return "Volume mask"
+        plane = "IJK"[self.plane_axis]
+        if self.slice_index is None:
+            return f"Plane {plane} · all slices"
+        return f"Plane {plane} · slice {self.slice_index + 1} / {self.mask.shape[self.plane_axis]}"
 
 
 @dataclass(frozen=True)
@@ -101,12 +137,36 @@ class Project:
     def add_dataset(self, acquisition, name, *, parent_ids=(), operation="import"):
         return self._add(name, ObjectKind.DATASET, acquisition, parent_ids, operation)
 
-    def add_segmentation(self, dataset_id, mask, name, *, method="imported"):
+    def add_segmentation(
+        self,
+        dataset_id,
+        mask,
+        name,
+        *,
+        method="imported",
+        plane_axis=None,
+        slice_index=None,
+        observation_index=None,
+        focus_ijk=None,
+    ):
         acquisition = self.get(dataset_id, ObjectKind.DATASET).payload
         mask = np.asarray(mask)
         if mask.shape != acquisition.shape or mask.dtype != np.bool_:
             raise ValueError("A boolean mask matching the reference image is required.")
-        payload = Segmentation(readonly(mask, bool), acquisition.affine, method=method)
+        if (
+            observation_index is not None
+            and not 0 <= observation_index < acquisition.observation_count
+        ):
+            raise ValueError("Segmentation observation is outside the source acquisition.")
+        payload = Segmentation(
+            readonly(mask, bool),
+            acquisition.affine,
+            method=method,
+            plane_axis=plane_axis,
+            slice_index=slice_index,
+            observation_index=observation_index,
+            focus_ijk=focus_ijk,
+        )
         return self._add(name, ObjectKind.SEGMENTATION, payload, (dataset_id,), method)
 
     def revise(self, object_id, payload, operation):

@@ -67,6 +67,10 @@ def save_project(project: Project, path: str | Path):
                         "opacity": payload.opacity,
                         "visible": payload.visible,
                         "method": payload.method,
+                        "plane_axis": payload.plane_axis,
+                        "slice_index": payload.slice_index,
+                        "observation_index": payload.observation_index,
+                        "focus_ijk": payload.focus_ijk,
                     }
                 elif node.kind == ObjectKind.FIT:
                     result = payload.result
@@ -179,6 +183,10 @@ def load_project(path: str | Path) -> Project:
                         data["opacity"],
                         data["visible"],
                         data["method"],
+                        data.get("plane_axis"),
+                        data.get("slice_index"),
+                        data.get("observation_index"),
+                        tuple(data["focus_ijk"]) if data.get("focus_ijk") is not None else None,
                     )
                 elif kind == ObjectKind.FIT:
                     arrays = {key: read_array(value) for key, value in data["arrays"].items()}
