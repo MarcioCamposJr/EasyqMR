@@ -12,14 +12,16 @@ def project_with_fit(series):
     project = Project()
     dataset = project.add_dataset(Acquisition.from_echo_series(series), "T2 dataset")
     region = project.add_segmentation(dataset.id, np.ones(series.shape, dtype=bool), "Brain")
-    run = project.add_fit(dataset.id, region.id, analyze(series), "Fit 01")
+    run = project.add_fit(
+        dataset.id, region.id, analyze(series, mask=region.payload.mask), "Fit 01"
+    )
     return project, dataset, region, run
 
 
 def test_multiple_datasets_and_runs_do_not_replace_originals(series):
     project, dataset, region, run = project_with_fit(series)
     second = project.add_dataset(Acquisition.from_echo_series(series), "Second dataset")
-    project.add_fit(dataset.id, region.id, analyze(series), "Fit 02")
+    project.add_fit(dataset.id, region.id, analyze(series, mask=region.payload.mask), "Fit 02")
     assert len(project.items(ObjectKind.FIT)) == 2
     assert len(project.items(ObjectKind.MAP)) == 10
     assert project.get(second.id).id != dataset.id
@@ -55,6 +57,39 @@ def test_rename_does_not_invalidate_scientific_outputs_and_delete_protects_input
     project.update_mask(duplicate.id, np.zeros(series.shape, dtype=bool))
     assert project.get(region.id).payload.mask.all()
     project.remove(duplicate.id)
+
+
+def test_duplicate_run_keeps_maps_and_exact_historical_dependencies(series):
+    project, dataset, region, run = project_with_fit(series)
+    project.update_mask(region.id, np.zeros(series.shape, dtype=bool))
+    duplicate = project.duplicate(run.id)
+    assert duplicate.parents == run.parents
+    assert project.is_stale(duplicate.id)
+    original_maps = project.maps_for_run(run.id)
+    copied_maps = project.maps_for_run(duplicate.id)
+    assert len(copied_maps) == len(original_maps) == 5
+    for original, copied in zip(original_maps, copied_maps, strict=True):
+        assert copied.id != original.id
+        assert copied.parents[0].id == duplicate.id
+        np.testing.assert_array_equal(copied.payload.values, original.payload.values)
+
+
+def test_fit_cannot_be_attached_to_different_data_mask_or_protocol(series):
+    from dataclasses import replace
+
+    project, dataset, region, run = project_with_fit(series)
+    with pytest.raises(ValueError, match="mask provenance"):
+        project.add_fit(dataset.id, region.id, analyze(series), "Wrong mask")
+    other = project.add_dataset(
+        Acquisition.from_echo_series(replace(series, data=series.data * 2)), "Other"
+    )
+    with pytest.raises(ValueError, match="data provenance"):
+        project.add_fit(other.id, None, analyze(series), "Wrong data")
+    acquisition = dataset.payload
+    updated = replace(acquisition, parameters={"EchoTime": series.echo_times_ms * 2})
+    project.revise(dataset.id, updated, "edit echo times")
+    with pytest.raises(ValueError, match="echo times"):
+        project.add_fit(dataset.id, region.id, run.payload, "Wrong protocol")
 
 
 def test_roi_statistics_exclude_nonfinite_and_failed_voxels():

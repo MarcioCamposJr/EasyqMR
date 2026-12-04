@@ -19,7 +19,7 @@ def test_round_trip_preserves_versions_dependencies_maps_and_statistics(series, 
     project = Project("Research project")
     dataset = project.add_dataset(Acquisition.from_echo_series(series), "Multi-echo")
     mask = project.add_segmentation(dataset.id, np.ones(series.shape, dtype=bool), "Brain")
-    run = project.add_fit(dataset.id, mask.id, analyze(series), "Fit 01")
+    run = project.add_fit(dataset.id, mask.id, analyze(series, mask=mask.payload.mask), "Fit 01")
     map_id = project.maps_for_run(run.id)[0].id
     result = analyze_regions(project, [map_id], [mask.id])
     project.update_mask(mask.id, np.zeros(series.shape, dtype=bool))

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from easyqmr.application.analysis import Analysis
+from easyqmr.application.analysis import Analysis, array_digest
 from easyqmr.core.acquisition import Acquisition, readonly, same_geometry
 from easyqmr.core.t2 import FitStatus
 
@@ -152,6 +152,18 @@ class Project:
         )
         self.objects[node.id] = node
         self.versions[node.id, 1] = node
+        if old.kind == ObjectKind.FIT:
+            for child in self.maps_for_run(old.id):
+                copied = replace(
+                    child,
+                    id=uuid4().hex,
+                    revision=1,
+                    parents=(Dependency(node.id, 1),),
+                    operation="duplicate fitting output",
+                    created_at=node.created_at,
+                )
+                self.objects[copied.id] = copied
+                self.versions[copied.id, 1] = copied
         return node
 
     def is_stale(self, object_id, _visiting=None):
@@ -181,6 +193,14 @@ class Project:
     def add_fit(self, dataset_id, segmentation_id, analysis, name):
         parent_ids = [dataset_id]
         acquisition = self.get(dataset_id, ObjectKind.DATASET).payload
+        provenance = analysis.report["input"]
+        if provenance["data_sha256"] != array_digest(acquisition.observations):
+            raise ValueError("Fit data provenance does not match the selected dataset revision.")
+        if not np.array_equal(
+            analysis.report["source_echo_times_ms"], acquisition.parameters.get("EchoTime")
+        ):
+            raise ValueError("Fit echo times do not match the selected acquisition parameters.")
+        expected_mask_hash = None
         if segmentation_id:
             segmentation = self.get(segmentation_id, ObjectKind.SEGMENTATION).payload
             if not same_geometry(
@@ -188,6 +208,9 @@ class Project:
             ):
                 raise ValueError("The fitting mask does not share the dataset geometry.")
             parent_ids.append(segmentation_id)
+            expected_mask_hash = array_digest(segmentation.mask)
+        if provenance["mask_sha256"] != expected_mask_hash:
+            raise ValueError("Fit mask provenance does not match the selected mask revision.")
         if not same_geometry(
             analysis.result.t2_ms.shape, analysis.affine, acquisition.shape, acquisition.affine
         ):
