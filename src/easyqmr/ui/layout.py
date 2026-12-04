@@ -382,6 +382,10 @@ class WorkspaceView(QWidget):
         self.decay_view.observation_selected.connect(
             lambda index: self.echo_combo.setCurrentIndex(index)
         )
+        self.residual_view = DecayViewer(residuals=True)
+        self.residual_view.observation_selected.connect(
+            lambda index: self.echo_combo.setCurrentIndex(index)
+        )
         quality = QWidget()
         quality_layout = QVBoxLayout(quality)
         quality_layout.setContentsMargins(12, 8, 12, 0)
@@ -399,6 +403,7 @@ class WorkspaceView(QWidget):
         self.report_view.setReadOnly(True)
         quality_layout.addWidget(self.report_view)
         tabs.addTab(self.decay_view, "Voxel signal")
+        tabs.addTab(self.residual_view, "Residuals")
         tabs.addTab(quality, "Quality control")
         self.distribution_view = DistributionViewer()
         tabs.addTab(self.distribution_view, "Distributions")
@@ -446,6 +451,7 @@ class WorkspaceView(QWidget):
             self.plane_i_view,
             self.plane_j_view,
             self.decay_view,
+            self.residual_view,
             self.distribution_view,
         ]:
             viewer.shutdown()

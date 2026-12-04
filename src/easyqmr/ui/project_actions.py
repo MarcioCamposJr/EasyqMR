@@ -500,6 +500,7 @@ class ProjectActions:
             for viewer in (view.source_view, view.map_view, view.plane_i_view, view.plane_j_view):
                 viewer.show_empty("Open an image dataset")
             view.decay_view.show_empty()
+            view.residual_view.show_empty()
             view.report_view.clear()
             view.echo_combo.clear()
             view.map_combo.clear()

@@ -11,9 +11,17 @@ def test_t2star_preserves_physical_parameter_name_and_export(series, tmp_path):
     result = fit_acquisition(Acquisition.from_echo_series(series), "mono_t2star")
     assert result.report["estimated_parameter"] == "T2*"
     assert "T2*" in result.report["model"]
+    assert result.report["output_units"]["t2star"] == "ms"
+    assert "t2" not in result.report["output_units"]
+    assert "median_t2star_ms" in result.report["summary"]
+    assert "median_t2_ms" not in result.report["summary"]
+    assert result.result.options.max_t2_ms == 2000
     path = export_analysis(result, tmp_path / "t2star")
     assert (path / "t2star_ms.nii.gz").is_file()
     assert not (path / "t2_ms.nii.gz").exists()
+    _, probe = probe_signal(Acquisition.from_echo_series(series), "mono_t2star", voxel=(1, 1, 1))
+    assert probe.report["model_id"] == "mono_t2star"
+    assert "T2*" in probe.report["model"]
 
 
 def test_mean_roi_fit_is_not_the_mean_of_voxelwise_parameters(echo_times):

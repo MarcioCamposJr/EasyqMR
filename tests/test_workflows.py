@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from easyqmr.application.analysis import analyze
 from easyqmr.application.project import ObjectKind, Project
@@ -19,7 +20,8 @@ def wait_task(window):
     assert window.task is None
 
 
-def test_preparation_quantification_analysis_share_real_objects(desktop_window, series):
+@pytest.mark.parametrize("model_id", ["mono_t2", "mono_t2star"])
+def test_preparation_quantification_analysis_share_real_objects(desktop_window, series, model_id):
     window = desktop_window
     window.set_series(series, "T2 acquisition")
     assert window.view.workspace_tabs.count() == 3
@@ -30,12 +32,14 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     assert np.count_nonzero(window.workspace.mask) == 6
     window.view.workspace_tabs.setCurrentIndex(1)
     assert window.workspace.mask_id == mask_id
+    window.view.model_combo.setCurrentIndex(window.view.model_combo.findData(model_id))
     window.view.confirm_sequence.setChecked(True)
     window.run_analysis()
     wait_task(window)
     run_id = window.workspace.run_id
     assert len(project.items(ObjectKind.FIT)) == 1
     assert len(project.items(ObjectKind.MAP)) == 5
+    assert window.workspace.analysis.report["model_id"] == model_id
     window.view.workspace_tabs.setCurrentIndex(2)
     window.project_actions.analyze()
     wait_task(window)
@@ -193,3 +197,41 @@ def test_file_menu_saves_a_portable_project(desktop_window, series, tmp_path, mo
     assert path.is_file()
     assert not window.project_actions.dirty
     assert len(load_project(path).items(ObjectKind.DATASET)) == 1
+
+
+def test_residual_inspection_uses_original_signal_and_links_observation(desktop_window, series):
+    from easyqmr.core.t2 import signal_model
+
+    window = desktop_window
+    window.set_series(series, "Input")
+    window.select_voxel(1, 1)
+    chart = window.view.residual_view
+    assert chart.chart.GetNumberOfPlots() == 0
+    analysis = analyze(series)
+    window._analysis_ready(analysis)
+    z = window.view.slice_slider.value()
+    result = analysis.result
+    expected = series.data[1, 1, z] - signal_model(
+        series.echo_times_ms, result.s0[1, 1, z], result.t2_ms[1, 1, z]
+    )
+    assert chart.chart.GetNumberOfPlots() == 2
+    np.testing.assert_allclose(chart._point_data[1], expected)
+    assert "RMSE" in chart.title.text()
+    assert "S₀" in chart.title.text()
+    chart.observation_selected.emit(3)
+    assert window.view.echo_combo.currentIndex() == 3
+
+
+def test_anatomical_acquisition_can_be_prepared_without_a_fitting_protocol(desktop_window, series):
+    from easyqmr.core.acquisition import Acquisition
+
+    window = desktop_window
+    window.set_acquisition(Acquisition(series.data[..., 0], series.affine), "Anatomy")
+    assert window.workspace.series is None
+    assert window.view.source_view._source is not None
+    assert window.view.create_threshold_button.isEnabled()
+    window.project_actions.rectangle(0, 0, 1, 1)
+    assert np.count_nonzero(window.workspace.mask) == 4
+    window.view.workspace_tabs.setCurrentIndex(1)
+    window.view.confirm_sequence.setChecked(True)
+    assert not window.view.run_button.isEnabled()

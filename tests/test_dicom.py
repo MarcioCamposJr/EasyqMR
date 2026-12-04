@@ -5,7 +5,7 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
 
 from easyqmr.application.analysis import analyze
-from easyqmr.io.dicom import load_dicom
+from easyqmr.io.dicom import load_dicom, load_dicom_acquisition
 
 
 @pytest.fixture
@@ -82,3 +82,31 @@ def test_missing_echo_is_rejected(dicom_directory):
     (dicom_directory / "slice1-te90.dcm").unlink()
     with pytest.raises(ValueError, match="complete set"):
         load_dicom(dicom_directory)
+
+
+def test_single_echo_anatomical_import_retains_protocol_and_original_metadata(dicom_directory):
+    from easyqmr.application.project import ObjectKind, Project
+    from easyqmr.io.project import load_project, save_project
+
+    for path in dicom_directory.glob("*.dcm"):
+        if "-te10." not in path.name:
+            path.unlink()
+    acquisition = load_dicom_acquisition(dicom_directory)
+    assert acquisition.data.shape == (5, 4, 2, 1)
+    assert acquisition.observation_count == 1
+    np.testing.assert_array_equal(acquisition.parameters["EchoTime"], [10])
+    np.testing.assert_array_equal(acquisition.parameters["RepetitionTime"], [3000])
+    assert len(acquisition.metadata["DICOMFrames"]) == 2
+    header = acquisition.metadata["DICOMReferenceHeader"]
+    assert "00100010" in header  # Original patient-name metadata, kept in the local project.
+    assert "7FE00010" not in header
+    with pytest.raises(ValueError, match="three"):
+        acquisition.echo_series()
+    with pytest.raises(ValueError, match="three"):
+        load_dicom(dicom_directory)
+    project = Project()
+    project.add_dataset(acquisition, "Anatomy")
+    restored = load_project(save_project(project, dicom_directory / "anatomy.easyqmr"))
+    saved = restored.items(ObjectKind.DATASET)[0].payload
+    assert saved.metadata == acquisition.metadata
+    np.testing.assert_array_equal(saved.data, acquisition.data)

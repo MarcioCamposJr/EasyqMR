@@ -1,4 +1,4 @@
-"""Conservative adapter for one classic, single-frame multi-echo MR series."""
+"""Conservative adapter for one classic, single-frame MR series."""
 
 from pathlib import Path
 
@@ -7,10 +7,16 @@ import pydicom
 from pydicom.errors import InvalidDicomError
 from pydicom.uid import MRImageStorage
 
+from easyqmr.core.acquisition import Acquisition
+
 from .series import EchoSeries
 
 
 def load_dicom(directory: str | Path) -> EchoSeries:
+    return load_dicom_acquisition(directory).echo_series()
+
+
+def load_dicom_acquisition(directory: str | Path) -> Acquisition:
     directory = Path(directory)
     if not directory.is_dir():
         raise ValueError("Select a directory containing one DICOM MR series.")
@@ -78,6 +84,8 @@ def load_dicom(directory: str | Path) -> EchoSeries:
         raise ValueError("DICOM orientation/spacing must define orthogonal unit directions.")
     normal = np.cross(orientation[:3], orientation[3:])
     echo_times = np.array(sorted({float(ds.EchoTime) for _, ds in records}))
+    if not np.all(np.isfinite(echo_times)) or np.any(echo_times < 0):
+        raise ValueError("DICOM echo times must be finite and nonnegative.")
     # Position is measured along the slice normal, not SliceLocation or filename.
     positions = []
     cells = {}
@@ -151,4 +159,24 @@ def load_dicom(directory: str | Path) -> EchoSeries:
     affine_lps[:3, 2] = slice_vector
     affine_lps[:3, 3] = ordered_positions[0]
     affine_ras = np.diag([-1, -1, 1, 1]) @ affine_lps
-    return EchoSeries(data, affine_ras, echo_times, tuple(path for path, _ in records), "DICOM")
+    parameters = {"EchoTime": echo_times}
+    for key in ("RepetitionTime", "FlipAngle"):
+        if hasattr(reference, key):
+            parameters[key] = np.repeat(float(getattr(reference, key)), len(echo_times))
+    header = pydicom.dcmread(records[0][0], stop_before_pixels=True).to_json_dict()
+    metadata = {
+        "DICOMReferenceHeader": header,
+        "DICOMFrames": [
+            {
+                "SOPInstanceUID": str(ds.SOPInstanceUID),
+                "EchoTime": float(ds.EchoTime),
+                "ImagePositionPatient": [float(value) for value in ds.ImagePositionPatient],
+                "RescaleSlope": float(getattr(ds, "RescaleSlope", 1)),
+                "RescaleIntercept": float(getattr(ds, "RescaleIntercept", 0)),
+            }
+            for _, ds in records
+        ],
+    }
+    return Acquisition(
+        data, affine_ras, parameters, metadata, tuple(path for path, _ in records), "DICOM"
+    )

@@ -23,7 +23,7 @@ from easyqmr.core.models import MODELS
 from easyqmr.core.spatial import acquisition_plane
 from easyqmr.core.t2 import FitOptions
 from easyqmr.io.acquisition import load_acquisition
-from easyqmr.io.dicom import load_dicom
+from easyqmr.io.dicom import load_dicom_acquisition
 from easyqmr.io.export import export_analysis
 from easyqmr.io.series import load_mask
 from easyqmr.ui.layout import WorkspaceView
@@ -86,8 +86,8 @@ class MainWindow(QMainWindow):
                 self,
                 "EasyqMR",
                 f"EasyqMR {__version__}\nInbrain Lab\n\n"
-                "Quantitative T2 mapping for research.\nNot validated for diagnostic use.\n\n"
-                "TE and T2 are in milliseconds; R² does not establish clinical validity.",
+                "Quantitative MRI for research.\nNot validated for diagnostic use.\n\n"
+                "Relaxometry times are in milliseconds; R² does not establish clinical validity.",
             )
         )
         display = self.menuBar().addMenu("View")
@@ -314,8 +314,8 @@ class MainWindow(QMainWindow):
         )
         if path:
             self._start_task(
-                lambda progress, cancelled: load_dicom(path),
-                lambda series: self.set_series(series, "DICOM series"),
+                lambda progress, cancelled: load_dicom_acquisition(path),
+                lambda acquisition: self.set_acquisition(acquisition, "DICOM series"),
                 "Checking DICOM series and geometry…",
             )
 
@@ -509,6 +509,7 @@ class MainWindow(QMainWindow):
             title = "Mean ROI signal fit" if mean_roi else f"Voxel {voxel} test fit"
             self._active_probe = (acquisition, signal, analysis, title, mean_roi)
             self.view.decay_view.show_signal(acquisition, signal, analysis, title)
+            self.view.residual_view.show_signal(acquisition, signal, analysis, title)
             self.view.inspection_tabs.setCurrentWidget(self.view.decay_view)
             self.statusBar().showMessage(
                 "Local test only. No parametric maps were generated. "
@@ -542,7 +543,7 @@ class MainWindow(QMainWindow):
             else int(np.prod(self.workspace.acquisition.shape))
         )
         self.view.metric_labels[1].setText(f"{valid / selected * 100 if selected else 0:.1f}%")
-        median = summary["median_t2_ms"]
+        median = summary.get("median_t2star_ms", summary.get("median_t2_ms"))
         self.view.metric_labels[2].setText(
             f"{median:.1f} ms" if median is not None else "No valid fit"
         )
@@ -692,6 +693,7 @@ class MainWindow(QMainWindow):
         if self._active_probe is not None:
             source, signal, probe, title, _ = self._active_probe
             self.view.decay_view.show_signal(source, signal, probe, title)
+            self.view.residual_view.show_signal(source, signal, probe, title)
         elif self.selected is not None:
             voxel = (*self.selected, z)
             world = (acquisition.affine @ [*voxel, 1])[:3]
@@ -699,8 +701,10 @@ class MainWindow(QMainWindow):
                 f"Voxel {voxel} · RAS ({world[0]:.2f}, {world[1]:.2f}, {world[2]:.2f}) mm"
             )
             self.view.decay_view.show_acquisition(acquisition, self.workspace.analysis, voxel)
+            self.view.residual_view.show_acquisition(acquisition, self.workspace.analysis, voxel)
         else:
             self.view.decay_view.show_empty()
+            self.view.residual_view.show_empty()
 
     def closeEvent(self, event):
         if self.task is not None:

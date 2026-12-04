@@ -77,7 +77,8 @@ class ChartPanel(QWidget):
 class DecayViewer(ChartPanel):
     observation_selected = Signal(int)
 
-    def __init__(self):
+    def __init__(self, *, residuals=False):
+        self.residuals = residuals
         super().__init__()
         self._point_data = None
         self.canvas.clicked.connect(self._select_observation)
@@ -85,6 +86,8 @@ class DecayViewer(ChartPanel):
     def show_empty(self):
         self._point_data = None
         super().show_empty()
+        if self.residuals:
+            self.title.setText("Select a fitted voxel to inspect its residuals")
 
     def show_acquisition(self, acquisition, analysis, voxel):
         key = (
@@ -99,7 +102,9 @@ class DecayViewer(ChartPanel):
         proxy = SimpleNamespace(echo_times_ms=x, data=acquisition.observations)
         self.show_voxel(proxy, analysis if key == "EchoTime" else None, voxel)
         self.chart.GetAxis(1).SetTitle(f"{name} ({unit})" if unit else name)
-        self.chart.GetPlot(0).SetTooltipLabelFormat(f"{name}: %x {unit}\nSignal: %y")
+        if self.chart.GetNumberOfPlots():
+            value = "Residual" if self.residuals else "Signal"
+            self.chart.GetPlot(0).SetTooltipLabelFormat(f"{name}: %x {unit}\n{value}: %y")
         self.canvas.render_scene()
 
     def show_signal(self, acquisition, signal, analysis, title):
@@ -111,11 +116,21 @@ class DecayViewer(ChartPanel):
         self.title.setText(title + " · " + self.title.text().split("    ", 1)[-1])
 
     def show_voxel(self, series, analysis, voxel):
+        if self.residuals and (
+            analysis is None or analysis.result.status[voxel] != FitStatus.VALID
+        ):
+            self.show_empty()
+            return
         self.chart.ClearPlots()
         self._tables.clear()
         self.observed_legend.show()
         self.fitted_legend.hide()
         times, data = series.echo_times_ms, series.data[voxel]
+        self.chart.GetAxis(0).SetTitle("Residual (a.u.)" if self.residuals else "Intensity")
+        self.observed_legend.setText("● Observed − model" if self.residuals else "● Observed")
+        if self.residuals:
+            result = analysis.result
+            data = data - signal_model(times, result.s0[voxel], result.t2_ms[voxel])
         finite = np.isfinite(times) & np.isfinite(data)
         self._point_data = (times[finite], data[finite], np.flatnonzero(finite))
         self.chart.GetAxis(1).SetTitle("Echo time (ms)")
@@ -135,17 +150,25 @@ class DecayViewer(ChartPanel):
                 self.fitted_legend.show()
                 t2, s0 = result.t2_ms[voxel], result.s0[voxel]
                 line = np.linspace(min(times), max(times), 200)
-                fitted = table_data(TE=line, Model=signal_model(line, s0, t2))
+                fitted = table_data(
+                    TE=line,
+                    Model=np.zeros_like(line) if self.residuals else signal_model(line, s0, t2),
+                )
                 self._tables.append(fitted)
                 curve = self.chart.AddPlot(vtkChart.LINE)
                 curve.SetInputData(fitted, 0, 1)
                 curve.SetColor(*[round(channel * 255) for channel in ACCENT], 255)
                 curve.SetWidth(2)
-                curve.SetTooltipLabelFormat("TE: %x ms\nModel: %y")
+                curve.SetTooltipLabelFormat(
+                    "TE: %x ms\nReference: 0" if self.residuals else "TE: %x ms\nModel: %y"
+                )
                 parameter = analysis.report.get("estimated_parameter", "T2")
-                self.fitted_legend.setText(f"— {parameter} model")
+                self.fitted_legend.setText(
+                    "— Zero reference" if self.residuals else f"— {parameter} model"
+                )
                 title = (
-                    f"Voxel {voxel}    {parameter} {t2:.1f} ms    R² {result.r_squared[voxel]:.4f}"
+                    f"Voxel {voxel}    {parameter} {t2:.1f} ms    S₀ {s0:.4g}    "
+                    f"RMSE {result.rmse[voxel]:.4g}    R² {result.r_squared[voxel]:.4f}"
                 )
             else:
                 names = {
