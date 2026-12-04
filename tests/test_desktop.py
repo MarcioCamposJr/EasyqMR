@@ -9,13 +9,8 @@ pytest.importorskip("vtkmodules")
 
 
 @pytest.fixture(scope="module")
-def app(tmp_path_factory):
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from easyqmr.ui.theme import configure_theme
-
-    application = qt.QApplication.instance() or qt.QApplication([])
-    configure_theme(application)
-    yield application
+def app(qt_app):
+    return qt_app
 
 
 @pytest.fixture
@@ -28,6 +23,7 @@ def window(app):
         widget.task.requestInterruption()
         widget.task.wait(10000)
         app.processEvents()
+    widget.project_actions.dirty = False
     widget.close()
     app.processEvents()
 
@@ -118,7 +114,7 @@ def test_failure_recovers_controls(window, monkeypatch):
 
 def test_english_ui_and_numeric_locale(window):
     assert window.view.run_button.text() == "Fit T2"
-    assert window.view.nifti_button.text() == "Open multi-echo NIfTI"
+    assert window.view.nifti_button.text() == "Open NIfTI dataset"
     assert window.view.min_t2.locale().decimalPoint() == "."
 
 

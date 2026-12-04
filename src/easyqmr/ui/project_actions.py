@@ -1,0 +1,515 @@
+"""Project and workflow actions. Scientific operations stay in application services."""
+
+import csv
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMenu, QMessageBox, QTableWidgetItem
+
+from easyqmr.application.project import ObjectKind, ParametricMap, Project
+from easyqmr.application.regional import analyze_regions
+from easyqmr.application.segmentation import MaskEditor, threshold_mask
+from easyqmr.application.workspace import Workspace
+from easyqmr.core.acquisition import PARAMETERS, readonly
+from easyqmr.io.acquisition import load_acquisition
+from easyqmr.io.project import load_project, save_project
+
+
+class ProjectActions:
+    def __init__(self, window):
+        self.window = window
+        self.path = None
+        self.dirty = False
+        self.editor = MaskEditor(window.workspace.project)
+        self.display_limits = {}
+
+    @property
+    def state(self):
+        return self.window.workspace
+
+    def refresh(self, *, changed=False):
+        self.dirty |= changed
+        view = self.window.view
+        view.input_browser.populate(self.state.project, self.state.stage, "inputs")
+        view.output_browser.populate(self.state.project, self.state.stage, "outputs")
+        view.output_dock.setWindowTitle(
+            {
+                "preparation": "Outputs · Segmentations",
+                "quantification": "Outputs · Parametric maps",
+                "analysis": "Outputs · Results",
+            }[self.state.stage]
+        )
+        self.window._update_controls()
+
+    def show_history(self):
+        if self.window.task is not None:
+            return
+        from easyqmr.ui.history import ProcessingHistory
+
+        self.history_dialog = ProcessingHistory(self.state.project, self.window)
+        self.history_dialog.show()
+
+    def switch_stage(self, index):
+        stage = ("preparation", "quantification", "analysis")[index]
+        self.state.stage = stage
+        view = self.window.view
+        view.preparation_tools.setVisible(stage == "preparation")
+        view.acquisition_tabs.setTabVisible(1, stage == "quantification")
+        view.acquisition_tabs.setTabVisible(2, stage != "analysis")
+        if stage == "quantification":
+            view.acquisition_tabs.setCurrentIndex(1)
+        view.analysis_tools.setVisible(stage == "analysis")
+        view.run_button.setVisible(stage == "quantification")
+        view.probe_button.setVisible(stage == "quantification")
+        view.roi_probe_button.setVisible(stage == "quantification")
+        view.analyze_button.setVisible(stage == "analysis")
+        view.map_combo.setVisible(stage != "preparation")
+        view.layout_combo.setCurrentIndex(
+            {"preparation": 1, "quantification": 0, "analysis": 2}[stage]
+        )
+        self.refresh()
+        self.window.render()
+
+    def apply_layout(self, index):
+        view = self.window.view
+        self.maximized = None
+        view.source_view.show()
+        view.map_view.show()
+        view.source_column.setVisible(index != 2)
+        view.map_column.setVisible(index != 1)
+        view.plane_i_view.setVisible(index == 3)
+        view.plane_j_view.setVisible(index == 3)
+        self.window.render()
+
+    def maximize_viewer(self, viewer):
+        view = self.window.view
+        if getattr(self, "maximized", None) is viewer:
+            self.maximized = None
+            self.apply_layout(view.layout_combo.currentIndex())
+            return
+        self.maximized = viewer
+        view.source_column.setVisible(viewer in (view.source_view, view.plane_j_view))
+        view.map_column.setVisible(viewer in (view.map_view, view.plane_i_view))
+        for candidate in (view.source_view, view.map_view, view.plane_i_view, view.plane_j_view):
+            candidate.setVisible(candidate is viewer)
+
+    def selected(self, browser):
+        if self.window.task is not None:
+            return
+        item = browser.currentItem()
+        object_id = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if not object_id:
+            return
+        try:
+            node = self.state.project.get(object_id)
+            if node.kind == ObjectKind.DATASET:
+                self.state.activate_dataset(node.id)
+                self.window.display_dataset()
+            elif node.kind == ObjectKind.SEGMENTATION:
+                if self.state.stage != "analysis":
+                    self.state.activate_mask(node.id)
+                    self.window.display_mask()
+            elif node.kind == ObjectKind.FIT:
+                self.activate_run(node.id)
+            elif node.kind == ObjectKind.MAP:
+                if (
+                    node.parents
+                    and self.state.project.get(node.parents[0].id).kind == ObjectKind.FIT
+                ):
+                    self.activate_run(node.parents[0].id, map_id=node.id)
+                else:
+                    self.state.activate_dataset(node.payload.dataset_id)
+                    self.window.display_dataset()
+                    self.state.map_id = node.id
+                    self.window.render()
+            else:
+                self.show_result(node)
+        except ValueError as error:
+            self.window._show_error(str(error))
+        self.window._update_controls()
+
+    def activate_run(self, run_id, map_id=None):
+        self.state.activate_run(run_id)
+        if map_id:
+            self.state.map_id = map_id
+        self.window.display_dataset(keep_analysis=True)
+        view = self.window.view
+        report = self.state.analysis.report
+        model_id = report.get("model_id", "mono_t2")
+        from easyqmr.core.models import MODELS
+
+        controls = [
+            (view.model_combo, model_id),
+            (view.solver_combo, report["options"].get("loss", "linear")),
+        ]
+        for widget, value in controls:
+            widget.blockSignals(True)
+            widget.setCurrentIndex(max(0, widget.findData(value)))
+            widget.blockSignals(False)
+        model = MODELS[model_id]
+        view.equation_label.setText(model.equation)
+        view.confirm_sequence.setText(model.acquisition_confirmation)
+        view.run_button.setText(f"Fit {model.estimated_parameter}")
+        for widget, key, default in [
+            (view.min_t2, "min_t2_ms", 0.1),
+            (view.max_t2, "max_t2_ms", 5000),
+            (view.threshold, "signal_threshold", 0),
+            (view.initial_time, "initial_t2_ms", 0),
+            (view.initial_s0, "initial_s0", 0),
+            (view.robust_scale, "robust_scale", 0.05),
+            (view.max_evaluations, "max_nfev", 2000),
+        ]:
+            widget.blockSignals(True)
+            widget.setValue(report["options"].get(key) or default)
+            widget.blockSignals(False)
+        self.window._analysis_ready(self.state.analysis, publish=False)
+
+    def context_menu(self, browser, position):
+        if self.window.task is not None:
+            return
+        item = browser.itemAt(position)
+        object_id = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if not object_id:
+            return
+        node = self.state.project.get(object_id)
+        menu = QMenu(browser)
+        rename = menu.addAction("Rename…")
+        duplicate = menu.addAction("Duplicate")
+        remove = menu.addAction("Remove")
+        action = menu.exec(browser.viewport().mapToGlobal(position))
+        try:
+            if action == rename:
+                name, accepted = QInputDialog.getText(
+                    self.window, "Rename object", "Name:", text=node.name
+                )
+                if accepted:
+                    self.state.project.rename(object_id, name)
+                    if self.state.dataset_id == object_id:
+                        self.state.label = name
+                        self.window.view.source_label.setText(name)
+                    if self.state.mask_id == object_id:
+                        self.window.view.mask_label.setText(self.window.mask_description())
+            elif action == duplicate:
+                self.state.project.duplicate(object_id)
+            elif action == remove:
+                self.state.project.remove(object_id)
+                if object_id in (
+                    self.state.dataset_id,
+                    self.state.mask_id,
+                    self.state.run_id,
+                    self.state.map_id,
+                ):
+                    datasets = self.state.project.items(ObjectKind.DATASET)
+                    if datasets:
+                        self.state.activate_dataset(datasets[0].id)
+                        self.window.display_dataset()
+                    else:
+                        self.adopt(self.state.project, self.path)
+            else:
+                return
+            self.refresh(changed=True)
+        except ValueError as error:
+            self.window._show_error(str(error))
+
+    def create_threshold(self):
+        if self.state.acquisition is None or self.window.task is not None:
+            return
+        view = self.window.view
+        mask = threshold_mask(
+            self.state.acquisition,
+            max(0, view.echo_combo.currentIndex()),
+            view.threshold_lower.value(),
+            view.threshold_upper.value(),
+        )
+        self.state.set_mask(
+            mask,
+            f"Threshold ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
+            method=f"threshold observation {view.echo_combo.currentIndex()}, "
+            f"range [{view.threshold_lower.value()}, {view.threshold_upper.value()}]",
+        )
+        self.window.display_mask()
+        self.refresh(changed=True)
+
+    def rectangle(self, x0, y0, x1, y1, *, axis=2):
+        acquisition = self.state.acquisition
+        if acquisition is None or self.window.task is not None:
+            return
+        mask = np.zeros(acquisition.shape, dtype=bool)
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        cursor = self.window.cursor_ijk
+        fixed = cursor[axis] if axis != 2 else self.window.view.slice_slider.value()
+        remaining = [value for value in range(3) if value != axis]
+        slices = [slice(None)] * 3
+        slices[remaining[0]] = slice(x0, x1 + 1)
+        slices[remaining[1]] = slice(y0, y1 + 1)
+        slices[axis] = slice(None) if self.window.view.region_scope.currentIndex() == 1 else fixed
+        mask[tuple(slices)] = True
+        self.state.set_mask(
+            mask,
+            f"Rectangle ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
+            method=f"rectangle axis {axis}, [{x0}, {y0}] to [{x1}, {y1}], "
+            f"scope {'all slices' if self.window.view.region_scope.currentIndex() == 1 else fixed}",
+        )
+        self.window.view.tool_buttons["cursor"].click()
+        self.window.display_mask()
+        self.refresh(changed=True)
+
+    def edit_mask(self, operation):
+        if not self.state.mask_id or self.window.task is not None:
+            return
+        if operation == "undo":
+            self.editor.undo(self.state.mask_id)
+        elif operation == "redo":
+            self.editor.redo(self.state.mask_id)
+        else:
+            self.editor.morphology(self.state.mask_id, operation)
+        self.state.activate_mask(self.state.mask_id)
+        self.window.display_mask()
+        self.refresh(changed=True)
+
+    def edit_protocol(self):
+        if self.state.acquisition is None or self.window.task is not None:
+            return
+        names = list(PARAMETERS)
+        parameter, accepted = QInputDialog.getItem(
+            self.window, "Edit acquisition parameters", "Parameter:", names, editable=False
+        )
+        if not accepted:
+            return
+        acquisition = self.state.acquisition
+        unit = PARAMETERS[parameter][1]
+        existing = acquisition.parameters.get(parameter, [])
+        text, accepted = QInputDialog.getText(
+            self.window,
+            "Edit acquisition parameters",
+            f"One value per observation ({unit}); {acquisition.observation_count} values required:",
+            text=" ".join(f"{value:g}" for value in existing),
+        )
+        if not accepted:
+            return
+        try:
+            values = np.array([float(value) for value in text.split()])
+            parameters = {**acquisition.parameters, parameter: values}
+            updated = replace(acquisition, parameters=parameters)
+            self.state.project.revise(self.state.dataset_id, updated, f"edit {parameter}")
+            self.state.activate_dataset(self.state.dataset_id)
+            self.window.display_dataset()
+            self.refresh(changed=True)
+        except ValueError as error:
+            self.window._show_error(str(error))
+
+    def analyze(self):
+        if self.window.task is not None:
+            return
+        ids = self.window.view.input_browser.object_ids()
+        maps = [key for key in ids if self.state.project.get(key).kind == ObjectKind.MAP]
+        regions = [
+            key for key in ids if self.state.project.get(key).kind == ObjectKind.SEGMENTATION
+        ]
+        if not maps and self.state.map_id:
+            maps = [self.state.map_id]
+        self.window._start_task(
+            lambda progress, cancelled: analyze_regions(self.state.project, maps, regions),
+            self._result_ready,
+            "Computing regional statistics…",
+        )
+
+    def _result_ready(self, node):
+        self.show_result(node)
+        self.refresh(changed=True)
+
+    def show_result(self, node):
+        table = self.window.view.statistics_table
+        columns = [
+            "map",
+            "region",
+            "unit",
+            "valid_voxels",
+            "excluded_voxels",
+            "mean",
+            "median",
+            "std",
+            "min",
+            "max",
+            "p05",
+            "p95",
+            "iqr",
+            "valid_volume_mm3",
+        ]
+        table.setColumnCount(len(columns))
+        table.setHorizontalHeaderLabels([name.replace("_", " ").title() for name in columns])
+        table.setRowCount(len(node.payload.rows))
+        for row, values in enumerate(node.payload.rows):
+            for column, key in enumerate(columns):
+                value = values[key]
+                text = (
+                    "—"
+                    if value is None
+                    else f"{value:.6g}"
+                    if isinstance(value, float)
+                    else str(value)
+                )
+                table.setItem(row, column, QTableWidgetItem(text))
+        self.window.view.distribution_view.show_distributions(node.payload)
+        self.window.view.inspection_tabs.setCurrentWidget(self.window.view.statistics_page)
+        self.window.statusBar().showMessage(
+            node.name + (" · Outdated inputs" if self.state.project.is_stale(node.id) else "")
+        )
+
+    def export_statistics(self):
+        results = self.state.project.items(ObjectKind.RESULT)
+        if not results:
+            return
+        node = results[-1]
+        selected = self.window.view.output_browser.object_ids()
+        if selected and self.state.project.get(selected[0]).kind == ObjectKind.RESULT:
+            node = self.state.project.get(selected[0])
+        path, _ = QFileDialog.getSaveFileName(
+            self.window,
+            "Export regional statistics",
+            "statistics.csv",
+            "CSV (*.csv)",
+            options=QFileDialog.Option.DontUseNativeDialog,
+        )
+        if path:
+            try:
+                with Path(path).open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=list(node.payload.rows[0]))
+                    writer.writeheader()
+                    writer.writerows(node.payload.rows)
+                self.window.statusBar().showMessage(f"Statistics exported: {path}")
+            except OSError as error:
+                self.window._show_error(f"Cannot export statistics: {error}")
+
+    def import_map(self):
+        if self.window.task is not None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self.window,
+            "Import quantitative map",
+            "",
+            "NIfTI (*.nii *.nii.gz)",
+            options=QFileDialog.Option.DontUseNativeDialog,
+        )
+        if not path:
+            return
+        unit, accepted = QInputDialog.getText(
+            self.window, "Map units", "Physical unit (for example ms or mm²/s):"
+        )
+        if not accepted:
+            return
+
+        def loaded(acquisition):
+            if acquisition.observation_count != 1:
+                self.window._show_error("Import one scalar map at a time.")
+                return
+            node = self.state.project.add_dataset(acquisition, Path(path).name + " · reference")
+            self.state.activate_dataset(node.id)
+            payload = ParametricMap(
+                readonly(acquisition.observations[..., 0]),
+                acquisition.affine,
+                readonly(np.isfinite(acquisition.observations[..., 0])),
+                Path(path).name,
+                unit,
+                node.id,
+            )
+            mapped = self.state.project._add(
+                Path(path).name, ObjectKind.MAP, payload, (node.id,), "import external map"
+            )
+            self.window.display_dataset()
+            self.state.map_id = mapped.id
+            self.window.view.workspace_tabs.setCurrentIndex(2)
+            self.refresh(changed=True)
+            self.window.render()
+
+        self.window._start_task(
+            lambda progress, cancelled: load_acquisition(path), loaded, "Importing map…"
+        )
+
+    def save(self, *, choose_path=False):
+        if self.window.task is not None:
+            return
+        path = str(self.path) if self.path and not choose_path else ""
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(
+                self.window,
+                "Save project",
+                "research.easyqmr",
+                "EasyqMR project (*.easyqmr)",
+                options=QFileDialog.Option.DontUseNativeDialog,
+            )
+        if path:
+
+            def done(saved):
+                self.path, self.dirty = Path(saved), False
+                self.window.statusBar().showMessage(f"Project saved: {saved}")
+
+            self.window._start_task(
+                lambda progress, cancelled: save_project(self.state.project, path),
+                done,
+                "Saving project and version history…",
+            )
+
+    def confirm_discard(self):
+        if not self.dirty:
+            return True
+        answer = QMessageBox.question(
+            self.window,
+            "Unsaved project",
+            "The project has unsaved changes. Save it before replacing or closing it, "
+            "or discard the changes.",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Discard
+
+    def open(self):
+        if self.window.task is not None or not self.confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self.window,
+            "Open project",
+            "",
+            "EasyqMR project (*.easyqmr)",
+            options=QFileDialog.Option.DontUseNativeDialog,
+        )
+        if path:
+            self.window._start_task(
+                lambda progress, cancelled: load_project(path),
+                lambda project: self.adopt(project, Path(path)),
+                "Opening project…",
+            )
+
+    def adopt(self, project, path=None):
+        self.window.workspace = Workspace(project=project)
+        self.path, self.dirty, self.editor = path, False, MaskEditor(project)
+        self.display_limits.clear()
+        self.window.view.distribution_view.show_empty()
+        self.window.view.statistics_table.setRowCount(0)
+        datasets = project.items(ObjectKind.DATASET)
+        if datasets:
+            self.state.activate_dataset(datasets[0].id)
+            self.window.display_dataset()
+        else:
+            self.window.selected = self.window.cursor_ijk = None
+            self.window._active_probe = None
+            view = self.window.view
+            for viewer in (view.source_view, view.map_view, view.plane_i_view, view.plane_j_view):
+                viewer.show_empty("Open an image dataset")
+            view.decay_view.show_empty()
+            view.report_view.clear()
+            view.echo_combo.clear()
+            view.map_combo.clear()
+            view.source_label.setText("No acquisition loaded")
+            view.metadata.setText("Import a dataset to begin.")
+            for metric in view.metric_labels:
+                metric.setText("—")
+        self.window.view.workspace_tabs.setCurrentIndex(0)
+        self.switch_stage(0)
+
+    def new(self):
+        if self.window.task is None and self.confirm_discard():
+            self.adopt(Project())

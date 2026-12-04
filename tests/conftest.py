@@ -26,3 +26,32 @@ def nifti_path(tmp_path, series):
     image.header.set_xyzt_units("mm")
     nib.save(image, path)
     return path
+
+
+@pytest.fixture(scope="session")
+def qt_app():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    qt = pytest.importorskip("PySide6.QtWidgets")
+    pytest.importorskip("vtkmodules")
+    from easyqmr.ui.theme import configure_theme
+
+    app = qt.QApplication.instance() or qt.QApplication([])
+    configure_theme(app)
+    return app
+
+
+@pytest.fixture
+def desktop_window(qt_app):
+    from easyqmr.ui.window import MainWindow
+
+    window = MainWindow()
+    yield window
+    if window.task is not None:
+        window.task.requestInterruption()
+        window.task.wait(10000)
+        qt_app.processEvents()
+    window.project_actions.dirty = False
+    window.close()
+    qt_app.processEvents()

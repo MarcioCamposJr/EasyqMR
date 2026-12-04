@@ -15,16 +15,20 @@ from PySide6.QtWidgets import (
 )
 
 from easyqmr import __version__
-from easyqmr.application.analysis import analyze
 from easyqmr.application.demo import create_demo
+from easyqmr.application.fitting import fit_acquisition, probe_signal
+from easyqmr.application.project import ObjectKind
 from easyqmr.application.workspace import Workspace
+from easyqmr.core.models import MODELS
+from easyqmr.core.spatial import acquisition_plane
 from easyqmr.core.t2 import FitOptions
+from easyqmr.io.acquisition import load_acquisition
 from easyqmr.io.dicom import load_dicom
 from easyqmr.io.export import export_analysis
-from easyqmr.io.nifti import load_nifti
 from easyqmr.io.series import load_mask
 from easyqmr.ui.layout import WorkspaceView
 from easyqmr.ui.presentation import quality_text
+from easyqmr.ui.project_actions import ProjectActions
 from easyqmr.ui.tasks import Task
 
 
@@ -35,19 +39,37 @@ class MainWindow(QMainWindow):
         self.task = None
         self._handler = None
         self._close_pending = False
-        self._map_limits = {}
         self.selected = None
+        self.cursor_ijk = None
+        self._active_probe = None
         self.setWindowTitle("EasyqMR · Quantitative MRI workstation")
         self.resize(1380, 920)
         self.setMinimumSize(1024, 720)
         self.view = WorkspaceView(self)
         self.setCentralWidget(self.view)
+        self.project_actions = ProjectActions(self)
         self._build_menu()
+        self.project_actions.switch_stage(0)
         self._update_controls()
         self.statusBar().showMessage("Ready · open an acquisition or explore the synthetic demo.")
 
     def _build_menu(self):
         menu = self.menuBar().addMenu("File")
+        for title, shortcut, callback in [
+            ("New project", "Ctrl+N", self.project_actions.new),
+            ("Open project…", "Ctrl+Shift+O", self.project_actions.open),
+            ("Save project", "Ctrl+S", self.project_actions.save),
+            (
+                "Save project as…",
+                "Ctrl+Shift+S",
+                lambda: self.project_actions.save(choose_path=True),
+            ),
+        ]:
+            action = QAction(title, self)
+            action.setShortcut(shortcut)
+            action.triggered.connect(callback)
+            menu.addAction(action)
+        menu.addSeparator()
         for title, shortcut, callback in [
             ("Open NIfTI…", "Ctrl+O", self.open_nifti),
             ("Open DICOM…", "Ctrl+D", self.open_dicom),
@@ -71,56 +93,133 @@ class MainWindow(QMainWindow):
         display = self.menuBar().addMenu("View")
         display.addAction(self.view.acquisition_dock.toggleViewAction())
         display.addAction(self.view.inspection_dock.toggleViewAction())
+        display.addAction(self.view.output_dock.toggleViewAction())
+        history = display.addAction("Processing history…")
+        history.triggered.connect(self.project_actions.show_history)
 
     def set_interaction_mode(self, mode):
-        for viewer in (self.view.source_view, self.view.map_view):
+        for viewer in (
+            self.view.source_view,
+            self.view.map_view,
+            self.view.plane_i_view,
+            self.view.plane_j_view,
+        ):
             viewer.set_mode(mode)
 
     def reset_views(self):
         self.view.source_view.reset_view()
         self.view.map_view.apply_camera(self.view.source_view.camera_state())
+        self.view.plane_i_view.reset_view()
+        self.view.plane_j_view.reset_view()
 
     def reset_levels(self):
-        for viewer in (self.view.source_view, self.view.map_view):
+        for viewer in (
+            self.view.source_view,
+            self.view.map_view,
+            self.view.plane_i_view,
+            self.view.plane_j_view,
+        ):
             viewer.reset_levels()
 
     def step_slice(self, step):
         slider = self.view.slice_slider
         slider.setValue(slider.value() + step)
 
+    def step_plane(self, axis, step):
+        if self.workspace.acquisition is None:
+            return
+        cursor = list(self.cursor_ijk)
+        cursor[axis] = int(
+            np.clip(cursor[axis] + step, 0, self.workspace.acquisition.shape[axis] - 1)
+        )
+        self._set_cursor(cursor)
+
+    def select_plane_voxel(self, axis, x, y):
+        cursor = list(self.cursor_ijk)
+        remaining = [value for value in range(3) if value != axis]
+        cursor[remaining[0]], cursor[remaining[1]] = x, y
+        self._set_cursor(cursor)
+
+    def _set_cursor(self, cursor):
+        self._active_probe = None
+        self.cursor_ijk = tuple(cursor)
+        self.selected = tuple(cursor[:2])
+        self.view.slice_slider.blockSignals(True)
+        self.view.slice_slider.setValue(cursor[2])
+        self.view.slice_slider.blockSignals(False)
+        self.render()
+        self._update_controls()
+
     def _update_controls(self):
         busy = self.task is not None
-        loaded = self.workspace.series is not None
-        for widget in [self.view.nifti_button, self.view.dicom_button, self.view.demo_button]:
-            widget.setEnabled(not busy)
-        self.view.parameter_panel.setEnabled(loaded)
-        for widget in [
-            self.view.min_t2,
-            self.view.max_t2,
-            self.view.threshold,
-            self.view.confirm_sequence,
-            self.view.mask_button,
-        ]:
-            widget.setEnabled(loaded and not busy)
-        self.view.clear_mask_button.setEnabled(
-            loaded and not busy and self.workspace.mask is not None
-        )
-        self.view.run_button.setEnabled(
+        loaded = self.workspace.acquisition is not None
+        fitting = loaded and self.workspace.series is not None
+        current = (
             loaded
+            and self.workspace.dataset_revision
+            == self.workspace.project.get(self.workspace.dataset_id).revision
+        )
+        current = current and (
+            self.workspace.mask_id is None
+            or self.workspace.mask_revision
+            == self.workspace.project.get(self.workspace.mask_id).revision
+        )
+        for widget in [
+            self.view.nifti_button,
+            self.view.dicom_button,
+            self.view.demo_button,
+            self.view.input_browser,
+            self.view.output_browser,
+            self.view.workspace_tabs,
+            self.view.protocol_button,
+            self.view.import_map_button,
+        ]:
+            widget.setEnabled(not busy)
+        self.view.protocol_button.setEnabled(loaded and not busy and current)
+        self.view.parameter_panel.setEnabled(fitting and not busy and current)
+        self.view.mask_button.setEnabled(loaded and not busy)
+        self.view.clear_mask_button.setEnabled(
+            loaded and not busy and self.workspace.mask_id is not None
+        )
+        self.view.preparation_tools.setEnabled(loaded and not busy and current)
+        for button in self.view.mask_edit_buttons.values():
+            button.setEnabled(self.workspace.mask_id is not None and not busy)
+        try:
+            self.fitting_options()
+            valid_options = True
+        except ValueError:
+            valid_options = False
+        ready = valid_options and (
+            fitting
+            and current
             and not busy
             and self.view.confirm_sequence.isChecked()
             and self.view.min_t2.value() < self.view.max_t2.value()
         )
+        self.view.run_button.setEnabled(ready)
+        self.view.probe_button.setEnabled(ready and self.selected is not None)
+        self.view.roi_probe_button.setEnabled(
+            ready and self.workspace.mask is not None and bool(self.workspace.mask.any())
+        )
         self.view.export_button.setEnabled(not busy and self.workspace.analysis is not None)
+        has_map = self.workspace.map_id in self.workspace.project.objects
+        selected_maps = any(
+            self.workspace.project.get(key).kind == ObjectKind.MAP
+            for key in self.view.input_browser.object_ids()
+        )
+        self.view.analyze_button.setEnabled(not busy and (has_map or selected_maps))
+        self.view.export_statistics_button.setEnabled(
+            not busy and bool(self.workspace.project.items(ObjectKind.RESULT))
+        )
         self.view.slice_slider.setEnabled(loaded)
         self.view.echo_combo.setEnabled(loaded)
-        self.view.map_combo.setEnabled(self.workspace.analysis is not None)
+        self.view.map_combo.setEnabled(self.workspace.run_id is not None)
         for button in [
             *self.view.tool_buttons.values(),
             self.view.reset_button,
             self.view.levels_button,
         ]:
-            button.setEnabled(loaded)
+            button.setEnabled(loaded or has_map)
 
     def _start_task(self, operation, handler, message, *, cancellable=False):
         if self.task is not None:
@@ -177,7 +276,7 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Open multi-echo NIfTI",
+            "Open NIfTI dataset",
             "",
             "NIfTI (*.nii *.nii.gz)",
             options=QFileDialog.Option.DontUseNativeDialog,
@@ -188,7 +287,7 @@ class MainWindow(QMainWindow):
             self,
             "Echo times",
             "Echo times in ms, in volume order, separated by spaces.\n"
-            "Leave blank to use EchoTime from the JSON sidecar (in seconds).",
+            "Leave blank to use sidecar metadata or import an anatomical image.",
         )
         if not accepted:
             return
@@ -198,8 +297,10 @@ class MainWindow(QMainWindow):
             self._show_error("Use numeric echo times separated by spaces, with a decimal point.")
             return
         self._start_task(
-            lambda progress, cancelled: load_nifti(path, times),
-            lambda series: self.set_series(series, Path(path).name),
+            lambda progress, cancelled: load_acquisition(
+                path, {"EchoTime": np.asarray(times)} if times is not None else None
+            ),
+            lambda acquisition: self.set_acquisition(acquisition, Path(path).name),
             "Importing NIfTI…",
         )
 
@@ -227,41 +328,85 @@ class MainWindow(QMainWindow):
 
     def set_series(self, series, source_label, mask=None):
         self.workspace.replace(series, source_label, mask)
-        self.view.source_view.show_empty("Loading acquisition…")
-        self.view.confirm_sequence.setChecked(False)
+        self.display_dataset()
+        self.project_actions.refresh(changed=True)
+
+    def set_acquisition(self, acquisition, label):
+        node = self.workspace.project.add_dataset(acquisition, label)
+        self.workspace.activate_dataset(node.id)
+        self.display_dataset()
+        self.project_actions.refresh(changed=True)
+
+    def display_dataset(self, keep_analysis=False):
+        acquisition = self.workspace.acquisition
+        if acquisition is None:
+            return
         self.selected = None
-        self.view.source_label.setText(source_label)
-        shape = " × ".join(str(value) for value in series.shape)
-        spacing = np.linalg.norm(series.affine[:3, :3], axis=0)
-        times = ", ".join(f"{value:g}" for value in series.echo_times_ms)
-        self.view.metadata.setText(
-            f"{series.source_format}\nMatrix: {shape}\n"
-            f"Voxel: {spacing[0]:g} × {spacing[1]:g} × {spacing[2]:g} mm\nTE: {times} ms"
+        self._active_probe = None
+        self.cursor_ijk = tuple(size // 2 for size in acquisition.shape)
+        self.view.source_view.show_empty("Loading acquisition…")
+        self.view.plane_i_view.show_empty("Loading acquisition…")
+        self.view.plane_j_view.show_empty("Loading acquisition…")
+        self.view.confirm_sequence.setChecked(False)
+        self.view.source_label.setText(
+            f"{self.workspace.label} · revision {self.workspace.dataset_revision}"
         )
-        self.view.mask_label.setText(
-            "Region: synthetic mask" if mask is not None else "Region: full volume"
+        shape = " × ".join(str(value) for value in acquisition.shape)
+        spacing = np.linalg.norm(acquisition.affine[:3, :3], axis=0)
+        parameters = "\n".join(
+            f"{key}: " + ", ".join(f"{v:g}" for v in values[:20])
+            for key, values in acquisition.parameters.items()
+        )
+        self.view.metadata.setText(
+            f"{acquisition.source_format}\nMatrix: {shape}\n"
+            f"Voxel: {spacing[0]:g} × {spacing[1]:g} × {spacing[2]:g} mm\n"
+            f"Observations: {acquisition.observation_count}\n{parameters}"
         )
         self.view.echo_combo.blockSignals(True)
         self.view.echo_combo.clear()
-        self.view.echo_combo.addItems(
-            [f"Echo {i + 1} · {te:g} ms" for i, te in enumerate(series.echo_times_ms)]
-        )
+        for index in range(acquisition.observation_count):
+            self.view.echo_combo.addItem(
+                f"{index + 1} / {acquisition.observation_count} · "
+                f"{acquisition.observation_label(index)}"
+            )
         self.view.echo_combo.blockSignals(False)
-        self.view.slice_slider.setRange(0, series.shape[2] - 1)
-        self.view.slice_slider.setValue(series.shape[2] // 2)
-        self.view.metric_labels[0].setText(f"{series.data.shape[-1]} echoes")
-        axes = " / ".join(nib.aff2axcodes(series.affine))
-        self.view.orientation_label.setText(
-            f"Acquisition plane · volume axes: {axes} · click to inspect a voxel"
-        )
-        self.invalidate()
-        self.view.source_view.reset_view()
+        self.view.slice_slider.blockSignals(True)
+        self.view.slice_slider.setRange(0, acquisition.shape[2] - 1)
+        self.view.slice_slider.setValue(acquisition.shape[2] // 2)
+        self.view.slice_slider.blockSignals(False)
+        self.view.metric_labels[0].setText(f"{acquisition.observation_count} observations")
+        volume = acquisition.observations[..., 0]
+        finite = volume[np.isfinite(volume) & (volume > 0)]
+        if finite.size:
+            self.view.threshold_lower.setValue(float(np.percentile(finite, 5)))
+            self.view.threshold_upper.setValue(float(np.max(finite)))
+        self.view.mask_label.setText(self.mask_description())
+        if not keep_analysis:
+            self.invalidate()
+        self._update_controls()
+        self.render()
+        self.project_actions.refresh()
         self.statusBar().showMessage(
-            "Acquisition loaded. Check the protocol, echoes and region before fitting."
+            "Acquisition selected. Original data are preserved; "
+            "derived objects remain in the project."
         )
 
+    def mask_description(self):
+        if self.workspace.mask_id is None:
+            return "Region: full volume"
+        node = self.workspace.project.get(self.workspace.mask_id)
+        return (
+            f"Region: {node.name} · revision {self.workspace.mask_revision} · "
+            f"{np.count_nonzero(self.workspace.mask):,} voxels"
+        )
+
+    def display_mask(self):
+        self.view.mask_label.setText(self.mask_description())
+        self.invalidate()
+        self.project_actions.refresh()
+
     def open_mask(self):
-        if self.task is not None or self.workspace.series is None:
+        if self.task is not None or self.workspace.acquisition is None:
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -272,77 +417,151 @@ class MainWindow(QMainWindow):
         )
         if path:
             self._start_task(
-                lambda progress, cancelled: load_mask(path, self.workspace.series),
+                lambda progress, cancelled: load_mask(path, self.workspace.acquisition),
                 self._set_mask,
                 "Checking mask and geometry…",
             )
 
     def _set_mask(self, mask):
         self.workspace.set_mask(mask)
-        self.view.mask_label.setText(f"Region: binary mask · {np.count_nonzero(mask):,} voxels")
-        self.invalidate()
-        self.statusBar().showMessage("Mask loaded. Run the analysis again to apply the region.")
+        self.display_mask()
+        self.project_actions.refresh(changed=True)
+        self.statusBar().showMessage(
+            "Segmentation imported. It can be reused in Quantification and Quantitative Analysis."
+        )
 
     def clear_mask(self):
         if self.task is not None:
             return
         self.workspace.set_mask(None)
-        self.view.mask_label.setText("Region: full volume")
-        self.invalidate()
+        self.display_mask()
 
     def invalidate(self):
+        self._active_probe = None
         self.workspace.invalidate()
+        self.view.map_combo.blockSignals(True)
+        self.view.map_combo.clear()
+        self.view.map_combo.blockSignals(False)
         self.view.metric_labels[1].setText("—")
         self.view.metric_labels[2].setText("—")
         self.view.report_view.setPlainText(
-            "Analysis pending. Results are invalidated when the parameters or region change."
+            "No active fitting result. Previous executions remain available in Outputs."
         )
         self._update_controls()
         self.render()
 
+    def fitting_options(self):
+        return FitOptions(
+            self.view.min_t2.value(),
+            self.view.max_t2.value(),
+            self.view.threshold.value(),
+            loss=self.view.solver_combo.currentData(),
+            max_nfev=self.view.max_evaluations.value(),
+            initial_t2_ms=self.view.initial_time.value() or None,
+            initial_s0=self.view.initial_s0.value() or None,
+            robust_scale=self.view.robust_scale.value(),
+        )
+
+    def model_changed(self):
+        model = MODELS[self.view.model_combo.currentData()]
+        self.view.equation_label.setText(model.equation)
+        self.view.confirm_sequence.setText(model.acquisition_confirmation)
+        self.view.confirm_sequence.setChecked(False)
+        self.view.min_t2.setValue(model.default_bounds[0])
+        self.view.max_t2.setValue(model.default_bounds[1])
+        self.view.run_button.setText(f"Fit {model.estimated_parameter}")
+        self.invalidate()
+
     def run_analysis(self):
         if not self.view.run_button.isEnabled():
             return
-        options = FitOptions(
-            self.view.min_t2.value(), self.view.max_t2.value(), self.view.threshold.value()
+        acquisition, mask, options = (
+            self.workspace.acquisition,
+            self.workspace.mask,
+            self.fitting_options(),
         )
-        series, mask = self.workspace.series, self.workspace.mask
+        model_id = self.view.model_combo.currentData()
         self._start_task(
-            lambda progress, cancelled: analyze(
-                series, mask=mask, options=options, progress=progress, cancelled=cancelled
+            lambda progress, cancelled: fit_acquisition(
+                acquisition,
+                model_id,
+                mask=mask,
+                options=options,
+                progress=progress,
+                cancelled=cancelled,
             ),
             self._analysis_ready,
-            "Fitting T2 model…",
+            "Fitting quantitative model…",
             cancellable=True,
         )
 
-    def _analysis_ready(self, analysis):
-        self.workspace.analysis = analysis
-        for name in ("t2_ms", "rmse"):
-            data = getattr(analysis.result, name)
-            values = data[np.isfinite(data)]
-            self._map_limits[name] = (
-                0,
-                max(float(np.percentile(values, 98)), 1e-10) if values.size else 1,
+    def probe_fit(self, mean_roi=False):
+        if self.task is not None or self.workspace.series is None:
+            return
+        voxel = (
+            (*self.selected, self.view.slice_slider.value()) if self.selected is not None else None
+        )
+        acquisition, options = self.workspace.acquisition, self.fitting_options()
+        model_id, mask = self.view.model_combo.currentData(), self.workspace.mask
+
+        def completed(result):
+            signal, analysis = result
+            title = "Mean ROI signal fit" if mean_roi else f"Voxel {voxel} test fit"
+            self._active_probe = (acquisition, signal, analysis, title, mean_roi)
+            self.view.decay_view.show_signal(acquisition, signal, analysis, title)
+            self.view.inspection_tabs.setCurrentWidget(self.view.decay_view)
+            self.statusBar().showMessage(
+                "Local test only. No parametric maps were generated. "
+                + analysis.report["fit_scope"]
             )
+
+        self._start_task(
+            lambda progress, cancelled: probe_signal(
+                acquisition,
+                model_id,
+                voxel=None if mean_roi else voxel,
+                mask=mask if mean_roi else None,
+                options=options,
+            ),
+            completed,
+            "Testing fitting configuration…",
+        )
+
+    def _analysis_ready(self, analysis, publish=True):
+        self._active_probe = None
+        if publish:
+            self.workspace.publish(analysis)
+        else:
+            self.workspace.analysis = analysis
+        analysis = self.workspace.analysis
         summary = analysis.report["summary"]
         valid = summary["status_counts"]["valid"]
         selected = (
             int(np.count_nonzero(self.workspace.mask))
             if self.workspace.mask is not None
-            else self.workspace.series.data[..., 0].size
+            else int(np.prod(self.workspace.acquisition.shape))
         )
-        percentage = valid / selected * 100 if selected else 0
-        self.view.metric_labels[1].setText(f"{percentage:.1f}%")
+        self.view.metric_labels[1].setText(f"{valid / selected * 100 if selected else 0:.1f}%")
         median = summary["median_t2_ms"]
         self.view.metric_labels[2].setText(
             f"{median:.1f} ms" if median is not None else "No valid fit"
         )
         self.view.report_view.setPlainText(quality_text(analysis))
+        selected_map = self.workspace.map_id
+        self.view.map_combo.blockSignals(True)
+        self.view.map_combo.clear()
+        for node in self.workspace.project.maps_for_run(self.workspace.run_id):
+            self.view.map_combo.addItem(
+                f"{node.name} ({node.payload.unit})" if node.payload.unit else node.name, node.id
+            )
+        self.view.map_combo.setCurrentIndex(max(0, self.view.map_combo.findData(selected_map)))
+        self.view.map_combo.blockSignals(False)
+        stale = self.workspace.project.is_stale(self.workspace.run_id)
         self.statusBar().showMessage(
-            f"Analysis complete · {valid:,} of {selected:,} selected voxels have a valid fit. "
-            "Review the maps and signal curves."
+            f"{'Outdated inputs' if stale else 'Analysis complete'} · {valid:,} valid voxels. "
+            "Results preserved in Outputs."
         )
+        self.project_actions.refresh(changed=publish)
         self.render()
         self.view.map_view.apply_camera(self.view.source_view.camera_state())
 
@@ -370,62 +589,116 @@ class MainWindow(QMainWindow):
         )
 
     def _slice_changed(self):
-        self.selected = None
-        self.view.decay_view.show_empty()
+        if self._active_probe and not self._active_probe[-1]:
+            self._active_probe = None
+        if self.cursor_ijk is not None:
+            self.cursor_ijk = (*self.cursor_ijk[:2], self.view.slice_slider.value())
         self.render()
 
     def select_voxel(self, x, y):
+        self._active_probe = None
         self.selected = (x, y)
+        self.cursor_ijk = (x, y, self.view.slice_slider.value())
         self.render()
+        self._update_controls()
 
     def render(self):
-        series = self.workspace.series
-        if series is None:
+        acquisition = self.workspace.acquisition
+        if acquisition is None:
             return
         z = self.view.slice_slider.value()
-        plane_affine = series.affine.copy()
-        plane_affine[:3, 3] += z * series.affine[:3, 2]
-        echo = max(0, self.view.echo_combo.currentIndex())
-        self.view.slice_label.setText(f"Slice {z + 1} / {series.shape[2]}")
-        source = series.data[:, :, z, echo]
+        plane_affine = acquisition.affine.copy()
+        plane_affine[:3, 3] += z * acquisition.affine[:3, 2]
+        observation = max(0, self.view.echo_combo.currentIndex())
+        self.view.slice_label.setText(f"Slice {z + 1} / {acquisition.shape[2]}")
+        source = acquisition.observations[:, :, z, observation]
         finite = source[np.isfinite(source)]
         maximum = max(float(np.percentile(finite, 99)), 1e-10) if finite.size else 1
         self.view.source_view.show_image(
             source,
             plane_affine,
-            title=f"Signal · TE {series.echo_times_ms[echo]:g} ms",
+            title=acquisition.observation_label(observation),
             limits=(0, maximum),
             selected=self.selected,
             mask=self.workspace.mask[:, :, z] if self.workspace.mask is not None else None,
         )
-        analysis = self.workspace.analysis
-        if analysis is None:
-            self.view.map_view.show_empty("Review the acquisition and run T2 fitting")
+        if self.view.layout_combo.currentIndex() == 3:
+            volume = acquisition.observations[..., observation]
+            for viewer, axis in [(self.view.plane_i_view, 0), (self.view.plane_j_view, 1)]:
+                position = self.cursor_ijk[axis]
+                plane, transform = acquisition_plane(volume, acquisition.affine, axis, position)
+                mask = None
+                if self.workspace.mask is not None:
+                    mask, _ = acquisition_plane(
+                        self.workspace.mask, acquisition.affine, axis, position
+                    )
+                remaining = [value for value in range(3) if value != axis]
+                crosshair = (
+                    tuple(self.cursor_ijk[value] for value in remaining) if self.selected else None
+                )
+                viewer.show_image(
+                    plane,
+                    transform,
+                    title=f"Source · acquisition plane {'IJ'[axis]} · {position + 1}",
+                    limits=(0, maximum),
+                    selected=crosshair,
+                    mask=mask,
+                )
+        map_id = self.view.map_combo.currentData()
+        if self.workspace.run_id and any(
+            node.id == map_id for node in self.workspace.project.maps_for_run(self.workspace.run_id)
+        ):
+            self.workspace.map_id = map_id
+        node = self.workspace.project.objects.get(self.workspace.map_id)
+        if node is None:
+            self.view.map_view.show_empty("Select a parametric map from project outputs")
         else:
-            result = analysis.result
-            index = self.view.map_combo.currentIndex()
-            if index == 0:
-                data, cmap, units = result.t2_ms, "thermal", "T2 (ms)"
-                limits = self._map_limits["t2_ms"]
-            elif index == 1:
-                data, cmap, units, limits = result.r_squared, "quality", "R²", (-1, 1)
-            elif index == 2:
-                data, cmap, units = result.rmse, "error", "RMSE"
-                limits = self._map_limits["rmse"]
-            else:
-                data, cmap, units, limits = result.status, "gray", "Status code", None
+            payload = node.payload
+            key = node.id
+            if key not in self.project_actions.display_limits:
+                values = payload.values[np.isfinite(payload.values) & payload.valid]
+                self.project_actions.display_limits[key] = (
+                    0,
+                    max(float(np.percentile(values, 98)), 1e-10) if values.size else 1,
+                )
+            limits = self.project_actions.display_limits[key]
+            status = payload.parameter == "Status"
+            cmap = (
+                "quality"
+                if payload.parameter == "R²"
+                else "error"
+                if payload.parameter == "RMSE"
+                else "gray"
+                if payload.parameter in ("S0", "Status")
+                else "thermal"
+            )
+            if payload.parameter == "R²":
+                limits = (-1, 1)
+            affine = payload.affine.copy()
+            affine[:3, 3] += z * payload.affine[:3, 2]
+            stale = self.workspace.project.is_stale(node.id)
             self.view.map_view.show_image(
-                data[:, :, z],
-                plane_affine,
-                title=self.view.map_combo.currentText(),
+                payload.values[:, :, z],
+                affine,
+                title=node.name + (" · Outdated inputs" if stale else ""),
                 cmap=cmap,
                 limits=limits,
-                colorbar=units,
+                colorbar=payload.unit or payload.parameter,
                 selected=self.selected,
-                statuses=index == 3,
+                statuses=status,
             )
-        if self.selected is not None:
-            self.view.decay_view.show_voxel(series, analysis, (*self.selected, z))
+        axes = " / ".join(nib.aff2axcodes(acquisition.affine))
+        self.view.orientation_label.setText(f"Acquisition plane · volume axes: {axes}")
+        if self._active_probe is not None:
+            source, signal, probe, title, _ = self._active_probe
+            self.view.decay_view.show_signal(source, signal, probe, title)
+        elif self.selected is not None:
+            voxel = (*self.selected, z)
+            world = (acquisition.affine @ [*voxel, 1])[:3]
+            self.view.orientation_label.setText(
+                f"Voxel {voxel} · RAS ({world[0]:.2f}, {world[1]:.2f}, {world[2]:.2f}) mm"
+            )
+            self.view.decay_view.show_acquisition(acquisition, self.workspace.analysis, voxel)
         else:
             self.view.decay_view.show_empty()
 
@@ -436,5 +709,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Waiting for the current operation before closing…")
             event.ignore()
         else:
+            if not self.project_actions.confirm_discard():
+                event.ignore()
+                return
             self.view.shutdown()
             event.accept()

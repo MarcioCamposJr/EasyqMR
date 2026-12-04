@@ -155,6 +155,7 @@ cython_debug/
 .ruff_cache/
 *.nii
 *.nii.gz
+*.easyqmr
 *.dcm
 *.ima
 *.IMA

@@ -1,0 +1,121 @@
+"""The same project objects appear as inputs and outputs across workspaces."""
+
+import numpy as np
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
+
+from easyqmr.application.project import ObjectKind
+
+
+def thumbnail(node):
+    payload = node.payload
+    if node.kind == ObjectKind.DATASET:
+        data = payload.observations[..., 0]
+    elif node.kind == ObjectKind.SEGMENTATION:
+        data = payload.mask
+    elif node.kind == ObjectKind.MAP:
+        data = payload.values
+    else:
+        return QIcon()
+    plane = data[:, :, data.shape[2] // 2].T[::-1]
+    step = max(1, max(plane.shape) // 40)
+    plane = plane[::step, ::step]
+    finite = plane[np.isfinite(plane)]
+    if node.kind == ObjectKind.SEGMENTATION:
+        lower, upper = 0, 1
+    else:
+        lower, upper = np.percentile(finite, [2, 98]) if finite.size else (0, 1)
+    values = np.nan_to_num((plane - lower) / max(upper - lower, 1e-12), nan=0, posinf=1, neginf=0)
+    values = np.ascontiguousarray((np.clip(values, 0, 1) * 255).astype(np.uint8))
+    image = QImage(
+        values.data,
+        values.shape[1],
+        values.shape[0],
+        values.shape[1],
+        QImage.Format.Format_Grayscale8,
+    ).copy()
+    return QIcon(QPixmap.fromImage(image).scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio))
+
+
+class ObjectBrowser(QTreeWidget):
+    def __init__(self):
+        super().__init__()
+        self.setHeaderLabels(["Object", "State"])
+        self.setColumnWidth(0, 175)
+        self.setRootIsDecorated(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.setMinimumWidth(210)
+        self._signature = None
+
+    def object_ids(self):
+        return [
+            item.data(0, Qt.ItemDataRole.UserRole)
+            for item in self.selectedItems()
+            if item.data(0, Qt.ItemDataRole.UserRole)
+        ]
+
+    def populate(self, project, stage, side):
+        states = {node.id: project.is_stale(node.id) for node in project.objects.values()}
+        signature = (
+            id(project),
+            stage,
+            side,
+            tuple(
+                (node.id, node.revision, node.name, states[node.id])
+                for node in project.objects.values()
+            ),
+        )
+        # Selection changes must not destroy items inside Qt's selection event.
+        if signature == self._signature:
+            return
+        self._signature = signature
+        selected = set(self.object_ids())
+        current = self.currentItem()
+        current_id = current.data(0, Qt.ItemDataRole.UserRole) if current else None
+        self.blockSignals(True)
+        self.clear()
+
+        def add_node(parent, node):
+            stale = states[node.id]
+            name = node.name
+            if node.kind == ObjectKind.MAP and node.payload.unit:
+                name += f" ({node.payload.unit})"
+            item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
+            item.setData(0, Qt.ItemDataRole.UserRole, node.id)
+            item.setIcon(0, thumbnail(node))
+            item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
+            if stale:
+                item.setForeground(1, QColor("#e2b277"))
+            if node.id == current_id:
+                self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+            item.setSelected(node.id in selected)
+            return item
+
+        if side == "outputs" and stage == "quantification":
+            for run in project.items(ObjectKind.FIT):
+                parent = add_node(self, run)
+                for node in project.maps_for_run(run.id):
+                    add_node(parent, node)
+        else:
+            kinds = {
+                ("preparation", "inputs"): [(ObjectKind.DATASET, "Image datasets")],
+                ("preparation", "outputs"): [(ObjectKind.SEGMENTATION, "Segmentations")],
+                ("quantification", "inputs"): [
+                    (ObjectKind.DATASET, "Image datasets"),
+                    (ObjectKind.SEGMENTATION, "Segmentations / masks"),
+                ],
+                ("analysis", "inputs"): [
+                    (ObjectKind.MAP, "Parametric maps"),
+                    (ObjectKind.SEGMENTATION, "Segmentations"),
+                    (ObjectKind.DATASET, "Reference images"),
+                ],
+                ("analysis", "outputs"): [(ObjectKind.RESULT, "Analysis results")],
+            }[stage, side]
+            for kind, title in kinds:
+                group = QTreeWidgetItem(self, [title])
+                for node in project.items(kind):
+                    add_node(group, node)
+        self.expandAll()
+        self.blockSignals(False)

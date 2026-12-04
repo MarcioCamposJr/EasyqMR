@@ -31,6 +31,11 @@ class ImageCanvas(VTKCanvas):
             self.last_position = self.press_position = event.position()
             event.accept()
 
+    def mouseDoubleClickEvent(self, event):
+        self.owner.maximize_requested.emit(self.owner)
+        self.last_position = self.press_position = None
+        event.accept()
+
     def mouseMoveEvent(self, event):
         if self.last_position is not None:
             delta = event.position() - self.last_position
@@ -42,6 +47,11 @@ class ImageCanvas(VTKCanvas):
         if self.press_position is not None and self.owner.mode == "cursor":
             if (event.position() - self.press_position).manhattanLength() < 5:
                 self.owner.pick(event.position().x(), event.position().y())
+        elif self.press_position is not None and self.owner.mode == "rectangle":
+            start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
+            end = self.owner.screen_index(event.position().x(), event.position().y())
+            if start is not None and end is not None:
+                self.owner.rectangle_selected.emit(*start, *end)
         self.last_position = self.press_position = None
         event.accept()
 
@@ -58,6 +68,8 @@ class ImageViewer(QFrame):
     voxel_clicked = Signal(int, int)
     slice_step = Signal(int)
     camera_changed = Signal(object)
+    rectangle_selected = Signal(int, int, int, int)
+    maximize_requested = Signal(object)
 
     def __init__(self, title):
         super().__init__()
@@ -110,6 +122,8 @@ class ImageViewer(QFrame):
         self.scalar_bar.GetLabelTextProperty().SetColor(*MUTED)
         self.scalar_bar.GetLabelTextProperty().SetFontSize(10)
         self.scalar_bar.GetLabelTextProperty().BoldOff()
+        self.scalar_bar.GetLabelTextProperty().ItalicOff()
+        self.scalar_bar.UnconstrainedFontSizeOn()
         self.scalar_bar.GetLabelTextProperty().ShadowOff()
         self.scalar_bar.SetVisibility(False)
         self.scalar_bar.PickableOff()
@@ -243,6 +257,7 @@ class ImageViewer(QFrame):
             "pan": Qt.CursorShape.OpenHandCursor,
             "zoom": Qt.CursorShape.SizeVerCursor,
             "window": Qt.CursorShape.SizeAllCursor,
+            "rectangle": Qt.CursorShape.CrossCursor,
         }
         self.canvas.setCursor(cursors[mode])
 
@@ -278,6 +293,11 @@ class ImageViewer(QFrame):
             self.canvas.render_scene()
 
     def pick(self, x, y):
+        index = self.screen_index(x, y)
+        if index is not None:
+            self.voxel_clicked.emit(*index)
+
+    def screen_index(self, x, y):
         if self._source is None:
             return
         rw = self.canvas.GetRenderWindow()
@@ -285,16 +305,23 @@ class ImageViewer(QFrame):
         display_x = x * width / max(self.canvas.width(), 1)
         display_y = (self.canvas.height() - y - 1) * height / max(self.canvas.height(), 1)
         if self.picker.Pick(display_x, display_y, 0, self.renderer):
-            self.pick_world(self.picker.GetPickPosition())
+            return self.world_index(self.picker.GetPickPosition())
+        return None
 
     def pick_world(self, position):
+        index = self.world_index(position)
+        if index is not None:
+            self.voxel_clicked.emit(*index)
+
+    def world_index(self, position):
         """Map a physical pick through the full affine, including obliquity and shear."""
         if self._source is None:
             return
         index = np.linalg.solve(self._affine, [*position, 1])[:2]
         x, y = np.floor(index + 0.5).astype(int)
         if 0 <= x < self._source.shape[0] and 0 <= y < self._source.shape[1]:
-            self.voxel_clicked.emit(int(x), int(y))
+            return int(x), int(y)
+        return None
 
     def _draw_mask(self, mask):
         if self._mask_actor is not None:
