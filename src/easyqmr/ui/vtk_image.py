@@ -1,8 +1,16 @@
 """VTK acquisition-plane viewing with geometry-aware picking and native interactions."""
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QLabel, QStackedLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
+)
 from vtkmodules.vtkFiltersCore import vtkMarchingSquares
 from vtkmodules.vtkFiltersSources import vtkLineSource
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
@@ -16,7 +24,7 @@ from vtkmodules.vtkRenderingCore import (
 )
 
 from easyqmr.ui.vtk_canvas import VTKCanvas
-from easyqmr.ui.vtk_support import ACCENT, BACKGROUND, MUTED, image_data, lookup_table, matrix4x4
+from easyqmr.ui.vtk_support import ACCENT, MUTED, image_data, lookup_table, matrix4x4
 
 
 class ImageCanvas(VTKCanvas):
@@ -25,6 +33,14 @@ class ImageCanvas(VTKCanvas):
         self.owner = owner
         self.last_position = None
         self.press_position = None
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self.owner.fit_after_resize)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self.owner.fit_after_resize)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -70,12 +86,14 @@ class ImageViewer(QFrame):
     camera_changed = Signal(object)
     rectangle_selected = Signal(int, int, int, int)
     maximize_requested = Signal(object)
+    plane_changed = Signal()
 
-    def __init__(self, title):
+    def __init__(self, title, *, axis=2):
         super().__init__()
         self.setObjectName("viewport")
-        self.setMinimumSize(240, 240)
+        self.setMinimumSize(160, 140)
         self.mode = "cursor"
+        self._auto_fit = True
         self._source = None
         self._key = None
         self._lut_key = None
@@ -87,11 +105,30 @@ class ImageViewer(QFrame):
         layout.setSpacing(0)
         self.title = QLabel(title)
         self.title.setObjectName("viewportTitle")
-        layout.addWidget(self.title)
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 2, 4, 2)
+        header.setSpacing(6)
+        self.plane_combo = QComboBox()
+        self.plane_combo.setObjectName("planeSelector")
+        for name, value in [("Plane K", 2), ("Plane J", 1), ("Plane I", 0)]:
+            self.plane_combo.addItem(name, value)
+        self.plane_combo.setCurrentIndex(self.plane_combo.findData(axis))
+        self.plane_combo.setToolTip(
+            "Select an acquisition plane; it may be oblique. "
+            "Scroll over the image to change slices. Images are not resampled."
+        )
+        self.plane_combo.setAccessibleName("Image plane")
+        self.plane_combo.currentIndexChanged.connect(self.plane_changed)
+        header.addWidget(self.plane_combo)
+        header.addWidget(self.title, 1)
+        self.slice_label = QLabel()
+        self.slice_label.setObjectName("viewportSlice")
+        header.addWidget(self.slice_label)
+        layout.addLayout(header)
         self.stack = QStackedLayout()
         empty_page = QWidget()
         empty_layout = QVBoxLayout(empty_page)
-        self.empty_label = QLabel("Open a volume or explore the demo")
+        self.empty_label = QLabel("Import an image dataset from File")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setWordWrap(True)
         self.empty_label.setObjectName("muted")
@@ -105,7 +142,7 @@ class ImageViewer(QFrame):
         self.scale_label.setObjectName("scaleLabel")
         layout.addWidget(self.scale_label)
         self.renderer = vtkRenderer()
-        self.renderer.SetBackground(*BACKGROUND)
+        self.renderer.SetBackground(0, 0, 0)
         self.canvas.GetRenderWindow().AddRenderer(self.renderer)
         self.mapper = vtkImageSliceMapper()
         self.mapper.SetOrientationToZ()
@@ -134,6 +171,23 @@ class ImageViewer(QFrame):
         self.picker.AddPickList(self.actor)
         self.stack.setCurrentIndex(0)
 
+    @property
+    def plane_axis(self):
+        return self.plane_combo.currentData()
+
+    def set_plane_labels(self, directions):
+        names = {
+            "R": "Sagittal",
+            "L": "Sagittal",
+            "A": "Coronal",
+            "P": "Coronal",
+            "S": "Axial",
+            "I": "Axial",
+        }
+        for index in range(self.plane_combo.count()):
+            axis = self.plane_combo.itemData(index)
+            self.plane_combo.setItemText(index, f"{names[directions[axis]]} · {'IJK'[axis]}")
+
     def show_empty(self, message):
         self.empty_label.setText(message)
         self.stack.setCurrentIndex(0)
@@ -141,6 +195,7 @@ class ImageViewer(QFrame):
         self._lut_key = None
         self._source = None
         self._affine = None
+        self.slice_label.clear()
 
     def show_image(
         self,
@@ -205,6 +260,7 @@ class ImageViewer(QFrame):
     def reset_view(self):
         if self._source is None:
             return
+        self._auto_fit = True
         affine = self._affine
         center = (affine @ [*(np.array(self._source.shape) - 1) / 2, 0, 1])[:3]
         normal = np.cross(affine[:3, 0], affine[:3, 1])
@@ -215,13 +271,25 @@ class ImageViewer(QFrame):
         camera.SetViewUp(affine[:3, 1])
         camera.OrthogonalizeViewUp()
         camera.ParallelProjectionOn()
-        width = self._source.shape[0] * np.linalg.norm(affine[:3, 0])
-        height = self._source.shape[1] * np.linalg.norm(affine[:3, 1])
+        corners = np.array(
+            [
+                (affine @ [i, j, 0, 1])[:3]
+                for i in (-0.5, self._source.shape[0] - 0.5)
+                for j in (-0.5, self._source.shape[1] - 0.5)
+            ]
+        )
+        up = np.array(camera.GetViewUp())
+        right = np.cross(camera.GetDirectionOfProjection(), up)
+        width, height = np.ptp(corners @ right), np.ptp(corners @ up)
         aspect = max(self.canvas.width(), 1) / max(self.canvas.height(), 1)
-        camera.SetParallelScale(max(height, width / aspect) * 0.55)
+        camera.SetParallelScale(max(height, width / aspect) * 0.505)
         self.renderer.ResetCameraClippingRange()
         self.canvas.render_scene()
         self.camera_changed.emit(self.camera_state())
+
+    def fit_after_resize(self):
+        if self._auto_fit and self.canvas.isVisible() and not self.canvas._finalized:
+            self.reset_view()
 
     def reset_levels(self):
         if self._source is not None:
@@ -236,12 +304,14 @@ class ImageViewer(QFrame):
             "focal": camera.GetFocalPoint(),
             "up": camera.GetViewUp(),
             "scale": camera.GetParallelScale(),
+            "auto_fit": self._auto_fit,
         }
 
     def apply_camera(self, state):
         if self._source is None:
             return
         camera = self.renderer.GetActiveCamera()
+        self._auto_fit = state.get("auto_fit", False)
         camera.SetPosition(state["position"])
         camera.SetFocalPoint(state["focal"])
         camera.SetViewUp(state["up"])
@@ -265,6 +335,7 @@ class ImageViewer(QFrame):
         if self._source is None:
             return
         camera = self.renderer.GetActiveCamera()
+        self._auto_fit = False
         camera.SetParallelScale(float(np.clip(camera.GetParallelScale() * factor, 1e-4, 1e8)))
         self.canvas.render_scene()
         self.camera_changed.emit(self.camera_state())
@@ -274,6 +345,7 @@ class ImageViewer(QFrame):
             return
         camera = self.renderer.GetActiveCamera()
         if self.mode == "pan":
+            self._auto_fit = False
             up = np.array(camera.GetViewUp())
             right = np.cross(camera.GetDirectionOfProjection(), up)
             step = 2 * camera.GetParallelScale() / max(self.canvas.height(), 1)

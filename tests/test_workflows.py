@@ -161,10 +161,10 @@ def test_new_project_clears_prior_images_and_regional_results(desktop_window, se
 def test_acquisition_planes_share_a_physical_cursor(desktop_window, series):
     window = desktop_window
     window.set_series(series, "Input")
-    window.view.layout_combo.setCurrentIndex(3)
+    window.view.layout_combo.setCurrentIndex(0)
     window.select_plane_voxel(0, 2, 0)
     assert window.cursor_ijk == (2, 2, 0)
-    assert window.view.slice_slider.value() == 0
+    assert window.cursor_ijk[2] == 0
     window.step_plane(0, -1)
     assert window.cursor_ijk == (1, 2, 0)
     world = (series.affine @ [*window.cursor_ijk, 1])[:3]
@@ -209,7 +209,7 @@ def test_residual_inspection_uses_original_signal_and_links_observation(desktop_
     assert chart.chart.GetNumberOfPlots() == 0
     analysis = analyze(series)
     window._analysis_ready(analysis)
-    z = window.view.slice_slider.value()
+    z = window.cursor_ijk[2]
     result = analysis.result
     expected = series.data[1, 1, z] - signal_model(
         series.echo_times_ms, result.s0[1, 1, z], result.t2_ms[1, 1, z]

@@ -38,10 +38,7 @@ def configure_theme(app):
 STYLESHEET = """
 QMainWindow, QWidget { color: #dfe3e8; font-size: 12px; }
 QMainWindow, QWidget#workspace { background: #202226; }
-QFrame#header { background: #25282c; border-bottom: 1px solid #363a40; }
-QLabel#brand { font-size: 17px; font-weight: 600; }
-QLabel#subtitle, QLabel#muted { color: #a0a8b2; }
-QLabel#badge { color: #aeb6c0; font-size: 11px; padding: 2px 8px; }
+QLabel#muted { color: #a0a8b2; }
 QLabel#section { color: #aeb6c0; font-size: 11px; font-weight: 600; }
 QLabel#plotTitle { color: #dfe3e8; font-size: 12px; }
 QLabel#observedLegend { color: #e2b277; padding-left: 12px; }
@@ -63,6 +60,9 @@ QPushButton:disabled, QToolButton:disabled {
     background: #282b30; color: #737b85; border-color: #34383e;
 }
 QWidget#segmentationEditor { background: #23262a; }
+QToolButton#imageTool { background: transparent; border: 1px solid transparent; padding: 4px; }
+QToolButton#imageTool:hover { background: #353d43; border-color: #53616c; }
+QToolButton#imageTool:checked { background: #2b4947; border-color: #69c7bc; }
 QToolButton#segmentEffect { background: #292d32; border-color: #3d444b; padding: 4px; }
 QToolButton#segmentEffect:hover { background: #353d43; border-color: #7b929b; }
 QToolButton#segmentEffect:checked { background: #2b4947; border-color: #69c7bc; color: #d7f4ed; }
@@ -89,10 +89,17 @@ QStatusBar { background: #25282c; color: #a0a8b2; border-top: 1px solid #363a40;
 QSlider::groove:horizontal { height: 3px; background: #454c54; }
 QSlider::handle:horizontal { background: #92b9b4; width: 10px; margin: -4px 0; border-radius: 4px; }
 QSplitter::handle { background: #363a40; }
-QFrame#viewport { background: #101113; border: 1px solid #363a40; }
+QSplitter#imageSplitter, QSplitter#sliceColumn { background: #000000; }
+QSplitter#imageSplitter::handle, QSplitter#sliceColumn::handle { background: #000000; }
+QSplitter#imageSplitter::handle:hover, QSplitter#sliceColumn::handle:hover { background: #41464e; }
+QFrame#viewport { background: #000000; border: none; }
 QFrame#viewport QLabel { background: transparent; }
-QLabel#viewportTitle { color: #d9e0e7; padding: 7px 10px; font-weight: 500; }
-QLabel#scaleLabel { color: #99a4b1; padding: 4px 10px; font-size: 11px; }
+QLabel#viewportTitle { color: #d9e0e7; padding: 2px 4px; font-weight: 500; }
+QLabel#viewportSlice { color: #99a4b1; font-size: 11px; }
+QLabel#scaleLabel { color: #99a4b1; padding: 2px 6px; font-size: 10px; }
+QLabel#imageCoordinates { background: #000000; color: #99a4b1; }
+QComboBox#planeSelector { background: #000000; border: none; padding: 2px; min-height: 16px; }
+QComboBox#planeSelector:hover { background: #1c1f23; }
 QMenuBar, QMenu { background: #25282c; color: #dfe3e8; }
 QMenuBar::item:selected, QMenu::item:selected { background: #3a434b; }
 QToolTip { background: #34383e; color: #f0f2f4; border: 1px solid #525963; padding: 5px; }

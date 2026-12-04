@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
 )
 
 from easyqmr import __version__
-from easyqmr.application.demo import create_demo
 from easyqmr.application.fitting import fit_acquisition, probe_signal
 from easyqmr.application.project import ObjectKind
 from easyqmr.application.workspace import Workspace
@@ -51,7 +50,7 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self.project_actions.switch_stage(0)
         self._update_controls()
-        self.statusBar().showMessage("Ready · open an acquisition or explore the synthetic demo.")
+        self.statusBar().showMessage("Ready · import an image dataset from File.")
 
     def _build_menu(self):
         menu = self.menuBar().addMenu("File")
@@ -82,9 +81,9 @@ class MainWindow(QMainWindow):
             menu.addAction(action)
             setattr(self, name, action)
         menu.addSeparator()
-        action = menu.addAction("Export analysis…")
-        action.setShortcut("Ctrl+E")
-        action.triggered.connect(self.export_results)
+        self.export_action = menu.addAction("Export analysis…")
+        self.export_action.setShortcut("Ctrl+E")
+        self.export_action.triggered.connect(self.export_results)
         about = self.menuBar().addMenu("Help")
         action = about.addAction("About EasyqMR")
         action.triggered.connect(
@@ -120,9 +119,13 @@ class MainWindow(QMainWindow):
 
     def reset_views(self):
         self.view.source_view.reset_view()
-        self.view.map_view.apply_camera(self.view.source_view.camera_state())
+        self.view.map_view.reset_view()
         self.view.plane_i_view.reset_view()
         self.view.plane_j_view.reset_view()
+
+    def sync_camera(self, source, target, state):
+        if source.plane_axis == target.plane_axis and not state["auto_fit"]:
+            target.apply_camera(state)
 
     def reset_levels(self):
         for viewer in (
@@ -132,10 +135,6 @@ class MainWindow(QMainWindow):
             self.view.plane_j_view,
         ):
             viewer.reset_levels()
-
-    def step_slice(self, step):
-        slider = self.view.slice_slider
-        slider.setValue(slider.value() + step)
 
     def step_plane(self, axis, step):
         if self.workspace.acquisition is None:
@@ -156,9 +155,6 @@ class MainWindow(QMainWindow):
         self._active_probe = None
         self.cursor_ijk = tuple(cursor)
         self.selected = tuple(cursor[:2])
-        self.view.slice_slider.blockSignals(True)
-        self.view.slice_slider.setValue(cursor[2])
-        self.view.slice_slider.blockSignals(False)
         self.render()
         self._update_controls()
 
@@ -180,7 +176,6 @@ class MainWindow(QMainWindow):
             self.import_nifti_action,
             self.import_dicom_action,
             self.import_map_action,
-            self.view.demo_button,
             self.view.input_browser,
             self.view.output_browser,
             self.view.workspace_tabs,
@@ -216,7 +211,7 @@ class MainWindow(QMainWindow):
         self.view.roi_probe_button.setEnabled(
             ready and self.workspace.mask is not None and bool(self.workspace.mask.any())
         )
-        self.view.export_button.setEnabled(not busy and self.workspace.analysis is not None)
+        self.export_action.setEnabled(not busy and self.workspace.analysis is not None)
         has_map = self.workspace.map_id in self.workspace.project.objects
         selected_maps = any(
             self.workspace.project.get(key).kind == ObjectKind.MAP
@@ -226,7 +221,6 @@ class MainWindow(QMainWindow):
         self.view.export_statistics_button.setEnabled(
             not busy and bool(self.workspace.project.items(ObjectKind.RESULT))
         )
-        self.view.slice_slider.setEnabled(loaded)
         self.view.echo_combo.setEnabled(loaded)
         self.view.map_combo.setEnabled(self.workspace.run_id is not None)
         for button in [
@@ -334,13 +328,6 @@ class MainWindow(QMainWindow):
                 "Checking DICOM series and geometry…",
             )
 
-    def open_demo(self):
-        if self.task is not None:
-            return
-        series, mask = create_demo()
-        self.set_series(series, "Demo · entirely synthetic data", mask=mask)
-        self.view.confirm_sequence.setChecked(True)
-
     def set_series(self, series, source_label, mask=None):
         self.workspace.replace(series, source_label, mask)
         self.display_dataset()
@@ -385,10 +372,13 @@ class MainWindow(QMainWindow):
                 f"{acquisition.observation_label(index)}"
             )
         self.view.echo_combo.blockSignals(False)
-        self.view.slice_slider.blockSignals(True)
-        self.view.slice_slider.setRange(0, acquisition.shape[2] - 1)
-        self.view.slice_slider.setValue(acquisition.shape[2] // 2)
-        self.view.slice_slider.blockSignals(False)
+        for viewer in (
+            self.view.source_view,
+            self.view.plane_i_view,
+            self.view.plane_j_view,
+            self.view.map_view,
+        ):
+            viewer.set_plane_labels(nib.aff2axcodes(acquisition.affine))
         self.view.metric_labels[0].setText(f"{acquisition.observation_count} observations")
         volume = acquisition.observations[..., 0]
         finite = volume[np.isfinite(volume) & (volume > 0)]
@@ -513,9 +503,7 @@ class MainWindow(QMainWindow):
     def probe_fit(self, mean_roi=False):
         if self.task is not None or self.workspace.series is None:
             return
-        voxel = (
-            (*self.selected, self.view.slice_slider.value()) if self.selected is not None else None
-        )
+        voxel = self.cursor_ijk if self.selected is not None else None
         acquisition, options = self.workspace.acquisition, self.fitting_options()
         model_id, mask = self.view.model_combo.currentData(), self.workspace.mask
 
@@ -579,7 +567,6 @@ class MainWindow(QMainWindow):
         )
         self.project_actions.refresh(changed=publish)
         self.render()
-        self.view.map_view.apply_camera(self.view.source_view.camera_state())
 
     def cancel_task(self):
         if self.task is not None:
@@ -604,62 +591,33 @@ class MainWindow(QMainWindow):
             "Exporting maps and report…",
         )
 
-    def _slice_changed(self):
-        if self._active_probe and not self._active_probe[-1]:
-            self._active_probe = None
-        if self.cursor_ijk is not None:
-            self.cursor_ijk = (*self.cursor_ijk[:2], self.view.slice_slider.value())
-        self.render()
-
     def select_voxel(self, x, y):
-        self._active_probe = None
-        self.selected = (x, y)
-        self.cursor_ijk = (x, y, self.view.slice_slider.value())
-        self.render()
-        self._update_controls()
+        if self.cursor_ijk is not None:
+            self._set_cursor((x, y, self.cursor_ijk[2]))
 
     def render(self):
+        self.project_actions.update_viewers()
         acquisition = self.workspace.acquisition
         if acquisition is None:
             return
-        z = self.view.slice_slider.value()
-        plane_affine = acquisition.affine.copy()
-        plane_affine[:3, 3] += z * acquisition.affine[:3, 2]
         observation = max(0, self.view.echo_combo.currentIndex())
-        self.view.slice_label.setText(f"Slice {z + 1} / {acquisition.shape[2]}")
-        source = acquisition.observations[:, :, z, observation]
+        volume = acquisition.observations[..., observation]
+        source = volume[:, :, self.cursor_ijk[2]]
         finite = source[np.isfinite(source)]
         maximum = max(float(np.percentile(finite, 99)), 1e-10) if finite.size else 1
-        self.view.source_view.show_image(
-            source,
-            plane_affine,
-            title=acquisition.observation_label(observation),
-            limits=(0, maximum),
-            selected=self.selected,
-            mask=self.workspace.mask[:, :, z] if self.workspace.mask is not None else None,
-        )
-        if self.view.layout_combo.currentIndex() == 3:
-            volume = acquisition.observations[..., observation]
-            for viewer, axis in [(self.view.plane_i_view, 0), (self.view.plane_j_view, 1)]:
-                position = self.cursor_ijk[axis]
-                plane, transform = acquisition_plane(volume, acquisition.affine, axis, position)
-                mask = None
-                if self.workspace.mask is not None:
-                    mask, _ = acquisition_plane(
-                        self.workspace.mask, acquisition.affine, axis, position
-                    )
-                remaining = [value for value in range(3) if value != axis]
-                crosshair = (
-                    tuple(self.cursor_ijk[value] for value in remaining) if self.selected else None
-                )
-                viewer.show_image(
-                    plane,
-                    transform,
-                    title=f"Source · acquisition plane {'IJ'[axis]} · {position + 1}",
-                    limits=(0, maximum),
-                    selected=crosshair,
-                    mask=mask,
-                )
+        for viewer in (self.view.source_view, self.view.plane_i_view, self.view.plane_j_view):
+            axis = viewer.plane_axis
+            position = self.cursor_ijk[axis]
+            plane, transform = acquisition_plane(volume, acquisition.affine, axis, position)
+            mask = None
+            if self.workspace.mask is not None:
+                mask, _ = acquisition_plane(self.workspace.mask, acquisition.affine, axis, position)
+            remaining = [value for value in range(3) if value != axis]
+            crosshair = tuple(self.cursor_ijk[value] for value in remaining)
+            viewer.show_image(
+                plane, transform, title="Source", limits=(0, maximum), selected=crosshair, mask=mask
+            )
+            viewer.slice_label.setText(f"{position + 1} / {acquisition.shape[axis]}")
         map_id = self.view.map_combo.currentData()
         if self.workspace.run_id and any(
             node.id == map_id for node in self.workspace.project.maps_for_run(self.workspace.run_id)
@@ -690,19 +648,22 @@ class MainWindow(QMainWindow):
             )
             if payload.parameter == "R²":
                 limits = (-1, 1)
-            affine = payload.affine.copy()
-            affine[:3, 3] += z * payload.affine[:3, 2]
+            axis = self.view.map_view.plane_axis
+            position = self.cursor_ijk[axis]
+            plane, affine = acquisition_plane(payload.values, payload.affine, axis, position)
+            selected = tuple(self.cursor_ijk[value] for value in range(3) if value != axis)
             stale = self.workspace.project.is_stale(node.id)
             self.view.map_view.show_image(
-                payload.values[:, :, z],
+                plane,
                 affine,
                 title=node.name + (" · Outdated inputs" if stale else ""),
                 cmap=cmap,
                 limits=limits,
                 colorbar=payload.unit or payload.parameter,
-                selected=self.selected,
+                selected=selected,
                 statuses=status,
             )
+            self.view.map_view.slice_label.setText(f"{position + 1} / {payload.values.shape[axis]}")
         axes = " / ".join(nib.aff2axcodes(acquisition.affine))
         self.view.orientation_label.setText(f"Acquisition plane · volume axes: {axes}")
         if self._active_probe is not None:
@@ -710,7 +671,7 @@ class MainWindow(QMainWindow):
             self.view.decay_view.show_signal(source, signal, probe, title)
             self.view.residual_view.show_signal(source, signal, probe, title)
         elif self.selected is not None:
-            voxel = (*self.selected, z)
+            voxel = self.cursor_ijk
             world = (acquisition.affine @ [*voxel, 1])[:3]
             self.view.orientation_label.setText(
                 f"Voxel {voxel} · RAS ({world[0]:.2f}, {world[1]:.2f}, {world[2]:.2f}) mm"

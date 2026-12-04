@@ -21,7 +21,50 @@ def tool_icon(name):
                 Qt.PenJoinStyle.RoundJoin,
             )
         )
-        if name in ("undo", "redo"):
+        if name == "cursor":
+            painter.drawEllipse(QRectF(8, 8, 8, 8))
+            paths = [
+                [(12, 2), (12, 8)],
+                [(12, 16), (12, 22)],
+                [(2, 12), (8, 12)],
+                [(16, 12), (22, 12)],
+            ]
+        elif name == "pan":
+            paths = [
+                [(12, 3), (12, 21)],
+                [(3, 12), (21, 12)],
+                [(9, 6), (12, 3), (15, 6)],
+                [(9, 18), (12, 21), (15, 18)],
+                [(6, 9), (3, 12), (6, 15)],
+                [(18, 9), (21, 12), (18, 15)],
+            ]
+        elif name == "zoom":
+            painter.drawEllipse(QRectF(3, 3, 12, 12))
+            paths = [[(14, 14), (21, 21)], [(9, 6), (9, 12)], [(6, 9), (12, 9)]]
+        elif name == "window":
+            painter.drawEllipse(QRectF(3, 3, 18, 18))
+            half = QPainterPath(QPointF(12, 3))
+            half.arcTo(QRectF(3, 3, 18, 18), 90, 180)
+            half.closeSubpath()
+            painter.fillPath(half, QColor(color))
+            paths = []
+        elif name == "fit":
+            paths = [
+                [(3, 9), (3, 3), (9, 3)],
+                [(15, 3), (21, 3), (21, 9)],
+                [(21, 15), (21, 21), (15, 21)],
+                [(9, 21), (3, 21), (3, 15)],
+            ]
+        elif name == "levels":
+            paths = [
+                [(3, 6), (21, 6)],
+                [(3, 12), (21, 12)],
+                [(3, 18), (21, 18)],
+                [(8, 3), (8, 9)],
+                [(16, 9), (16, 15)],
+                [(11, 15), (11, 21)],
+            ]
+        elif name in ("undo", "redo"):
             if name == "redo":
                 painter.translate(24, 0)
                 painter.scale(-1, 1)

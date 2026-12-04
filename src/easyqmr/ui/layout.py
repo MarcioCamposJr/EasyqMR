@@ -1,6 +1,6 @@
 """Compact Qt workstation shell with dockable acquisition and inspection panels."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -8,25 +8,25 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSlider,
     QSpinBox,
     QSplitter,
     QStackedWidget,
     QTabBar,
     QTableWidget,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from easyqmr.core.models import MODELS
+from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.object_browser import ObjectBrowser
 from easyqmr.ui.segmentation_panel import SegmentationPanel
 from easyqmr.ui.vtk_chart import DecayViewer, DistributionViewer
@@ -40,6 +40,13 @@ def label(text, name=None):
     return widget
 
 
+class WorkspaceTabs(QTabBar):
+    def tabSizeHint(self, index):
+        size = super().tabSizeHint(index)
+        size.setWidth(max(1, self.width() // max(self.count(), 1)))
+        return size
+
+
 class WorkspaceView(QWidget):
     def __init__(self, controller):
         super().__init__()
@@ -49,26 +56,9 @@ class WorkspaceView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QFrame()
-        header.setObjectName("header")
-        header_row = QHBoxLayout(header)
-        header_row.setContentsMargins(12, 7, 12, 7)
-        header_row.addWidget(label("EasyqMR", "brand"))
-        header_row.addWidget(label("QUANTITATIVE MRI", "subtitle"))
-        header_row.addStretch()
-        header_row.addWidget(label("RESEARCH", "badge"))
-        self.demo_button = QPushButton("Demo")
-        self.demo_button.clicked.connect(controller.open_demo)
-        self.run_button = QPushButton("Fit T2")
-        self.run_button.setObjectName("primary")
-        self.run_button.clicked.connect(controller.run_analysis)
-        self.export_button = QPushButton("Export…")
-        self.export_button.clicked.connect(controller.export_results)
-        for widget in [self.demo_button, self.run_button, self.export_button]:
-            header_row.addWidget(widget)
-        layout.addWidget(header)
-        self.workspace_tabs = QTabBar()
-        self.workspace_tabs.setExpanding(False)
+        self.workspace_tabs = WorkspaceTabs()
+        self.workspace_tabs.setExpanding(True)
+        self.workspace_tabs.setUsesScrollButtons(False)
         for title in ("Image Preparation", "Quantification", "Quantitative Analysis"):
             self.workspace_tabs.addTab(title)
         self.workspace_tabs.currentChanged.connect(
@@ -77,7 +67,8 @@ class WorkspaceView(QWidget):
         layout.addWidget(self.workspace_tabs)
 
         tools = QHBoxLayout()
-        tools.setContentsMargins(10, 8, 10, 8)
+        tools.setContentsMargins(6, 4, 6, 4)
+        tools.setSpacing(4)
         self.tool_group = QButtonGroup(self)
         self.tool_buttons = {}
         for name, text, shortcut in [
@@ -86,7 +77,7 @@ class WorkspaceView(QWidget):
             ("zoom", "Zoom", "Z"),
             ("window", "Window / level", "W"),
         ]:
-            button = QPushButton(text)
+            button = self._image_tool(name, text)
             button.setCheckable(True)
             button.setChecked(name == "cursor")
             button.setShortcut(shortcut)
@@ -95,82 +86,88 @@ class WorkspaceView(QWidget):
             self.tool_group.addButton(button)
             self.tool_buttons[name] = button
             tools.addWidget(button)
-        self.reset_button = QPushButton("Fit view")
+        self.reset_button = self._image_tool("fit", "Fit view")
         self.reset_button.setShortcut("F")
         self.reset_button.setToolTip("Reset image framing (F)")
         self.reset_button.clicked.connect(controller.reset_views)
         tools.addWidget(self.reset_button)
-        self.levels_button = QPushButton("Auto levels")
-        self.levels_button.setToolTip("Restore automatic display levels without changing the data")
+        self.levels_button = self._image_tool("levels", "Auto levels")
+        self.levels_button.setToolTip(
+            "Auto levels · restore display levels without changing the data"
+        )
         self.levels_button.clicked.connect(controller.reset_levels)
         tools.addWidget(self.levels_button)
         tools.addStretch()
         self.layout_combo = QComboBox()
-        self.layout_combo.addItems(
-            ["Side by side", "Source only", "Map only", "Three planes + map"]
-        )
+        self.layout_combo.addItems(["Three slices", "Side by side"])
         self.layout_combo.currentIndexChanged.connect(
             lambda index: controller.project_actions.apply_layout(index)
         )
         tools.addWidget(self.layout_combo)
         self.map_combo = QComboBox()
-        self.map_combo.addItems(["T2 (ms)", "Fit quality R²", "Residual RMSE", "Fit status"])
         self.map_combo.currentIndexChanged.connect(controller.render)
         tools.addWidget(self.map_combo)
         layout.addLayout(tools)
 
         self.image_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.source_view = ImageViewer("Source signal")
-        self.map_view = ImageViewer("Quantitative map")
-        self.plane_j_view = ImageViewer("Source plane J")
-        self.plane_i_view = ImageViewer("Source plane I")
-        self.source_column = QSplitter(Qt.Orientation.Vertical)
-        self.map_column = QSplitter(Qt.Orientation.Vertical)
-        self.source_column.addWidget(self.source_view)
-        self.source_column.addWidget(self.plane_j_view)
-        self.map_column.addWidget(self.map_view)
-        self.map_column.addWidget(self.plane_i_view)
-        self.image_splitter.addWidget(self.source_column)
-        self.image_splitter.addWidget(self.map_column)
-        for viewer in [self.source_view, self.map_view]:
-            viewer.voxel_clicked.connect(controller.select_voxel)
-            viewer.slice_step.connect(controller.step_slice)
-            viewer.rectangle_selected.connect(
-                lambda *points: controller.project_actions.rectangle(*points)
-            )
-        for viewer, axis in [(self.plane_i_view, 0), (self.plane_j_view, 1)]:
-            viewer.voxel_clicked.connect(
-                lambda x, y, a=axis: controller.select_plane_voxel(a, x, y)
-            )
-            viewer.slice_step.connect(lambda step, a=axis: controller.step_plane(a, step))
-            viewer.rectangle_selected.connect(
-                lambda *points, a=axis: controller.project_actions.rectangle(*points, axis=a)
-            )
-        self.source_view.camera_changed.connect(self.map_view.apply_camera)
-        self.map_view.camera_changed.connect(self.source_view.apply_camera)
+        self.image_splitter.setObjectName("imageSplitter")
+        self.image_splitter.setHandleWidth(2)
+        self.source_view = ImageViewer("Source", axis=2)
+        self.map_view = ImageViewer("Map", axis=2)
+        self.plane_j_view = ImageViewer("Source", axis=1)
+        self.plane_i_view = ImageViewer("Source", axis=0)
+        self.slice_column = QSplitter(Qt.Orientation.Vertical)
+        self.slice_column.setObjectName("sliceColumn")
+        self.slice_column.setHandleWidth(2)
+        self.slice_column.addWidget(self.plane_j_view)
+        self.slice_column.addWidget(self.plane_i_view)
+        self.slice_column.addWidget(self.map_view)
+        self.image_splitter.addWidget(self.source_view)
+        self.image_splitter.addWidget(self.slice_column)
+        self.image_splitter.setStretchFactor(0, 1)
+        self.image_splitter.setStretchFactor(1, 1)
         for viewer in (self.source_view, self.map_view, self.plane_i_view, self.plane_j_view):
+            viewer.voxel_clicked.connect(
+                lambda x, y, target=viewer: controller.select_plane_voxel(target.plane_axis, x, y)
+            )
+            viewer.slice_step.connect(
+                lambda step, target=viewer: controller.step_plane(target.plane_axis, step)
+            )
+            viewer.rectangle_selected.connect(
+                lambda *points, target=viewer: controller.project_actions.rectangle(
+                    *points, axis=target.plane_axis
+                )
+            )
+            viewer.plane_changed.connect(controller.render)
             viewer.maximize_requested.connect(
                 lambda target: controller.project_actions.maximize_viewer(target)
             )
+        self.source_view.camera_changed.connect(
+            lambda state: controller.sync_camera(self.source_view, self.map_view, state)
+        )
+        self.map_view.camera_changed.connect(
+            lambda state: controller.sync_camera(self.map_view, self.source_view, state)
+        )
         layout.addWidget(self.image_splitter, 1)
-        navigation = QHBoxLayout()
-        navigation.setContentsMargins(12, 10, 12, 8)
-        self.slice_label = label("Slice —", "muted")
-        navigation.addWidget(self.slice_label)
-        self.slice_slider = QSlider(Qt.Orientation.Horizontal)
-        self.slice_slider.setRange(0, 0)
-        self.slice_slider.valueChanged.connect(controller._slice_changed)
-        navigation.addWidget(self.slice_slider, 1)
-        self.echo_combo = QComboBox()
-        self.echo_combo.currentIndexChanged.connect(controller.render)
-        navigation.addWidget(self.echo_combo)
-        layout.addLayout(navigation)
         self.orientation_label = label("Acquisition planes · original geometry", "muted")
-        self.orientation_label.setContentsMargins(12, 0, 12, 8)
+        self.orientation_label.setObjectName("imageCoordinates")
+        self.orientation_label.setContentsMargins(6, 2, 6, 2)
         layout.addWidget(self.orientation_label)
         self._build_acquisition_dock(controller)
         self._build_inspection_dock(controller)
         self._build_output_dock(controller)
+
+    @staticmethod
+    def _image_tool(name, description):
+        button = QToolButton()
+        button.setObjectName("imageTool")
+        button.setIcon(tool_icon(name))
+        button.setIconSize(QSize(20, 20))
+        button.setFixedSize(32, 32)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAccessibleName(description)
+        button.setToolTip(description)
+        return button
 
     def _build_acquisition_dock(self, controller):
         self.acquisition_dock = QDockWidget("Inputs", controller)
@@ -204,6 +201,14 @@ class WorkspaceView(QWidget):
         self.metadata = label("Load an acquisition to review echoes and geometry.", "muted")
         self.metadata.setWordWrap(True)
         data_layout.addWidget(self.metadata)
+        data_layout.addWidget(label("Observation", "section"))
+        self.echo_combo = QComboBox()
+        self.echo_combo.setMinimumContentsLength(12)
+        self.echo_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.echo_combo.currentIndexChanged.connect(controller.render)
+        data_layout.addWidget(self.echo_combo)
         self.protocol_button = QPushButton("Edit acquisition parameters…")
         self.protocol_button.clicked.connect(lambda: controller.project_actions.edit_protocol())
         data_layout.addWidget(self.protocol_button)
@@ -271,6 +276,10 @@ class WorkspaceView(QWidget):
         self.roi_probe_button.clicked.connect(lambda: controller.probe_fit(True))
         parameter_layout.addWidget(self.probe_button)
         parameter_layout.addWidget(self.roi_probe_button)
+        self.run_button = QPushButton("Fit T2")
+        self.run_button.setObjectName("primary")
+        self.run_button.clicked.connect(controller.run_analysis)
+        parameter_layout.addWidget(self.run_button)
         parameter_layout.addStretch()
         tabs.addTab(self.parameter_panel, "Model")
 

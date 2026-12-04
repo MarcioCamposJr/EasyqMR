@@ -46,7 +46,7 @@ def wait_for_task(window):
 
 def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window, series, app):
     assert not window.view.run_button.isEnabled()
-    assert not window.view.export_button.isEnabled()
+    assert not window.export_action.isEnabled()
     window.set_series(series, "Synthetic test")
     assert not window.view.run_button.isEnabled()
     window.view.confirm_sequence.setChecked(True)
@@ -56,7 +56,7 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window
     assert not window.view.run_button.isEnabled()
     wait_for_task(window)
     assert window.workspace.analysis is not None
-    assert window.view.export_button.isEnabled()
+    assert window.export_action.isEnabled()
     window.select_voxel(1, 1)
     for index in range(4):
         window.view.map_combo.setCurrentIndex(index)
@@ -64,7 +64,7 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window
     assert "QUALITY CONTROL" in window.view.report_view.toPlainText()
     window.view.threshold.setValue(10)
     assert window.workspace.analysis is None
-    assert not window.view.export_button.isEnabled()
+    assert not window.export_action.isEnabled()
 
 
 def test_cancel_does_not_publish_partial_result(window, series):
@@ -135,7 +135,7 @@ def test_linked_navigation_and_display_changes_preserve_data(window, series):
     levels = source.lut.GetRange()
     window.select_voxel(1, 1)
     assert source.lut.GetRange() == levels
-    window.step_slice(-1)
+    window.step_plane(2, -1)
     assert source.lut.GetRange() == levels
     np.testing.assert_array_equal(series.data, original)
     window.reset_levels()
@@ -144,7 +144,7 @@ def test_linked_navigation_and_display_changes_preserve_data(window, series):
 
 def test_world_pick_uses_actual_slice_affine(window, series):
     window.set_series(series, "Synthetic test")
-    z = window.view.slice_slider.value()
+    z = window.cursor_ijk[2]
     world = (series.affine @ [1, 2, z, 1])[:3]
     window.view.source_view.pick_world(world)
     assert window.selected == (1, 2)
@@ -164,7 +164,7 @@ def test_rendered_screen_pick_matches_physical_voxel(window, series, app):
     app.processEvents()
     viewer = window.view.source_view
     viewer.canvas.render_scene()
-    z = window.view.slice_slider.value()
+    z = window.cursor_ijk[2]
     world = series.affine @ [1, 1, z, 1]
     viewer.renderer.SetWorldPoint(*world)
     viewer.renderer.WorldToDisplay()

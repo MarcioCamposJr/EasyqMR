@@ -19,5 +19,5 @@ def main() -> int:
     app.setOrganizationName("Inbrain Lab")
     configure_theme(app)
     window = MainWindow()
-    window.show()
+    window.showMaximized()
     return app.exec()

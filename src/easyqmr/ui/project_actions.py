@@ -32,6 +32,7 @@ class ProjectActions:
     def refresh(self, *, changed=False):
         self.dirty |= changed
         view = self.window.view
+        view.layout_combo.setVisible(self.state.stage != "preparation")
         view.input_browser.populate(self.state.project, self.state.stage, "inputs")
         view.output_browser.populate(self.state.project, self.state.stage, "outputs")
         view.output_dock.setWindowTitle(
@@ -74,35 +75,40 @@ class ProjectActions:
         view.probe_button.setVisible(stage == "quantification")
         view.roi_probe_button.setVisible(stage == "quantification")
         view.analyze_button.setVisible(stage == "analysis")
-        view.map_combo.setVisible(stage != "preparation")
-        view.layout_combo.setCurrentIndex(
-            {"preparation": 1, "quantification": 0, "analysis": 2}[stage]
-        )
         self.refresh()
         self.window.render()
 
     def apply_layout(self, index):
-        view = self.window.view
         self.maximized = None
-        view.source_view.show()
-        view.map_view.show()
-        view.source_column.setVisible(index != 2)
-        view.map_column.setVisible(index != 1)
-        view.plane_i_view.setVisible(index == 3)
-        view.plane_j_view.setVisible(index == 3)
+        self.update_viewers()
         self.window.render()
 
-    def maximize_viewer(self, viewer):
+    def update_viewers(self):
         view = self.window.view
+        has_map = (
+            self.state.stage != "preparation" and self.state.map_id in self.state.project.objects
+        )
+        visible = [view.source_view]
+        if self.state.stage == "preparation" or view.layout_combo.currentIndex() == 0:
+            visible += [view.plane_j_view, view.map_view if has_map else view.plane_i_view]
+        else:
+            visible += [view.map_view if has_map else view.plane_j_view]
+        maximized = getattr(self, "maximized", None)
+        if maximized in visible:
+            visible = [maximized]
+        else:
+            self.maximized = None
+        view.slice_column.setVisible(any(item is not view.source_view for item in visible))
+        for viewer in (view.source_view, view.plane_j_view, view.plane_i_view, view.map_view):
+            viewer.setVisible(viewer in visible)
+        view.map_combo.setVisible(has_map)
+
+    def maximize_viewer(self, viewer):
         if getattr(self, "maximized", None) is viewer:
             self.maximized = None
-            self.apply_layout(view.layout_combo.currentIndex())
-            return
-        self.maximized = viewer
-        view.source_column.setVisible(viewer in (view.source_view, view.plane_j_view))
-        view.map_column.setVisible(viewer in (view.map_view, view.plane_i_view))
-        for candidate in (view.source_view, view.map_view, view.plane_i_view, view.plane_j_view):
-            candidate.setVisible(candidate is viewer)
+        else:
+            self.maximized = viewer
+        self.update_viewers()
 
     def selected(self, browser):
         if self.window.task is not None:
@@ -250,7 +256,7 @@ class ProjectActions:
         x0, x1 = sorted((x0, x1))
         y0, y1 = sorted((y0, y1))
         cursor = self.window.cursor_ijk
-        fixed = cursor[axis] if axis != 2 else self.window.view.slice_slider.value()
+        fixed = cursor[axis]
         remaining = [value for value in range(3) if value != axis]
         slices = [slice(None)] * 3
         slices[remaining[0]] = slice(x0, x1 + 1)
@@ -496,6 +502,8 @@ class ProjectActions:
 
     def adopt(self, project, path=None):
         self.window.workspace = Workspace(project=project)
+        self.maximized = None
+        self.window.view.layout_combo.setCurrentIndex(0)
         self.path, self.dirty, self.editor = path, False, MaskEditor(project)
         self.display_limits.clear()
         self.window.view.distribution_view.show_empty()
