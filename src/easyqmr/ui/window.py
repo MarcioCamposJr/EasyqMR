@@ -37,37 +37,56 @@ class MainWindow(QMainWindow):
         self._close_pending = False
         self._map_limits = {}
         self.selected = None
-        self.setWindowTitle("EasyqMR · Estação de pesquisa quantitativa")
+        self.setWindowTitle("EasyqMR · Quantitative MRI workstation")
         self.resize(1380, 920)
         self.setMinimumSize(1024, 720)
         self.view = WorkspaceView(self)
         self.setCentralWidget(self.view)
         self._build_menu()
         self._update_controls()
-        self.statusBar().showMessage("Pronto · abra uma aquisição ou explore os dados sintéticos.")
+        self.statusBar().showMessage("Ready · open an acquisition or explore the synthetic demo.")
 
     def _build_menu(self):
-        menu = self.menuBar().addMenu("Arquivo")
+        menu = self.menuBar().addMenu("File")
         for title, shortcut, callback in [
-            ("Abrir NIfTI…", "Ctrl+O", self.open_nifti),
-            ("Abrir DICOM…", "Ctrl+D", self.open_dicom),
-            ("Exportar análise…", "Ctrl+E", self.export_results),
+            ("Open NIfTI…", "Ctrl+O", self.open_nifti),
+            ("Open DICOM…", "Ctrl+D", self.open_dicom),
+            ("Export analysis…", "Ctrl+E", self.export_results),
         ]:
             action = QAction(title, self)
             action.setShortcut(shortcut)
             action.triggered.connect(callback)
             menu.addAction(action)
-        about = self.menuBar().addMenu("Ajuda")
-        action = about.addAction("Sobre o EasyqMR")
+        about = self.menuBar().addMenu("Help")
+        action = about.addAction("About EasyqMR")
         action.triggered.connect(
             lambda: QMessageBox.information(
                 self,
                 "EasyqMR",
                 f"EasyqMR {__version__}\nInbrain Lab\n\n"
-                "Mapeamento quantitativo T2 para pesquisa.\nNão validado para diagnóstico.\n\n"
-                "TE e T2 em milissegundos; R² não constitui validação clínica.",
+                "Quantitative T2 mapping for research.\nNot validated for diagnostic use.\n\n"
+                "TE and T2 are in milliseconds; R² does not establish clinical validity.",
             )
         )
+        display = self.menuBar().addMenu("View")
+        display.addAction(self.view.acquisition_dock.toggleViewAction())
+        display.addAction(self.view.inspection_dock.toggleViewAction())
+
+    def set_interaction_mode(self, mode):
+        for viewer in (self.view.source_view, self.view.map_view):
+            viewer.set_mode(mode)
+
+    def reset_views(self):
+        self.view.source_view.reset_view()
+        self.view.map_view.apply_camera(self.view.source_view.camera_state())
+
+    def reset_levels(self):
+        for viewer in (self.view.source_view, self.view.map_view):
+            viewer.reset_levels()
+
+    def step_slice(self, step):
+        slider = self.view.slice_slider
+        slider.setValue(slider.value() + step)
 
     def _update_controls(self):
         busy = self.task is not None
@@ -96,6 +115,12 @@ class MainWindow(QMainWindow):
         self.view.slice_slider.setEnabled(loaded)
         self.view.echo_combo.setEnabled(loaded)
         self.view.map_combo.setEnabled(self.workspace.analysis is not None)
+        for button in [
+            *self.view.tool_buttons.values(),
+            self.view.reset_button,
+            self.view.levels_button,
+        ]:
+            button.setEnabled(loaded)
 
     def _start_task(self, operation, handler, message, *, cancellable=False):
         if self.task is not None:
@@ -106,7 +131,7 @@ class MainWindow(QMainWindow):
         self.task.failed.connect(self._show_error)
         self.task.cancelled.connect(
             lambda: self.statusBar().showMessage(
-                "Processamento cancelado. Nenhum resultado parcial foi publicado."
+                "Processing cancelled. No partial result was published."
             )
         )
         self.task.progress.connect(self._progress_changed)
@@ -138,10 +163,10 @@ class MainWindow(QMainWindow):
 
     def _show_error(self, message):
         self.statusBar().showMessage(
-            "A operação não foi concluída. Confira os dados e os parâmetros."
+            "The operation could not be completed. Check the input and parameters."
         )
         dialog = QMessageBox(self)
-        dialog.setWindowTitle("Verificar operação")
+        dialog.setWindowTitle("Check operation")
         dialog.setIcon(QMessageBox.Icon.Warning)
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(message)
@@ -151,49 +176,58 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Abrir NIfTI multi-eco", "", "NIfTI (*.nii *.nii.gz)"
+            self,
+            "Open multi-echo NIfTI",
+            "",
+            "NIfTI (*.nii *.nii.gz)",
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not path:
             return
         text, accepted = QInputDialog.getText(
             self,
-            "Tempos de eco",
-            "TE em ms, na ordem dos volumes, separados por espaço.\n"
-            "Deixe vazio para usar EchoTime do JSON adjacente (em segundos).",
+            "Echo times",
+            "Echo times in ms, in volume order, separated by spaces.\n"
+            "Leave blank to use EchoTime from the JSON sidecar (in seconds).",
         )
         if not accepted:
             return
         try:
             times = [float(value) for value in text.split()] if text.strip() else None
         except ValueError:
-            self._show_error("Use tempos de eco numéricos separados por espaço e ponto decimal.")
+            self._show_error("Use numeric echo times separated by spaces, with a decimal point.")
             return
         self._start_task(
             lambda progress, cancelled: load_nifti(path, times),
             lambda series: self.set_series(series, Path(path).name),
-            "Importando NIfTI…",
+            "Importing NIfTI…",
         )
 
     def open_dicom(self):
         if self.task is not None:
             return
-        path = QFileDialog.getExistingDirectory(self, "Selecionar uma série DICOM clássica")
+        path = QFileDialog.getExistingDirectory(
+            self,
+            "Select one classic DICOM MR series",
+            options=QFileDialog.Option.DontUseNativeDialog,
+        )
         if path:
             self._start_task(
                 lambda progress, cancelled: load_dicom(path),
-                lambda series: self.set_series(series, "Série DICOM"),
-                "Conferindo série e geometria DICOM…",
+                lambda series: self.set_series(series, "DICOM series"),
+                "Checking DICOM series and geometry…",
             )
 
     def open_demo(self):
         if self.task is not None:
             return
         series, mask = create_demo()
-        self.set_series(series, "Demonstração · dados inteiramente sintéticos", mask=mask)
+        self.set_series(series, "Demo · entirely synthetic data", mask=mask)
         self.view.confirm_sequence.setChecked(True)
 
     def set_series(self, series, source_label, mask=None):
         self.workspace.replace(series, source_label, mask)
+        self.view.source_view.show_empty("Loading acquisition…")
         self.view.confirm_sequence.setChecked(False)
         self.selected = None
         self.view.source_label.setText(source_label)
@@ -201,56 +235,59 @@ class MainWindow(QMainWindow):
         spacing = np.linalg.norm(series.affine[:3, :3], axis=0)
         times = ", ".join(f"{value:g}" for value in series.echo_times_ms)
         self.view.metadata.setText(
-            f"{series.source_format}\nMatriz: {shape}\n"
+            f"{series.source_format}\nMatrix: {shape}\n"
             f"Voxel: {spacing[0]:g} × {spacing[1]:g} × {spacing[2]:g} mm\nTE: {times} ms"
         )
         self.view.mask_label.setText(
-            "Região: máscara sintética" if mask is not None else "Região: volume completo"
+            "Region: synthetic mask" if mask is not None else "Region: full volume"
         )
         self.view.echo_combo.blockSignals(True)
         self.view.echo_combo.clear()
         self.view.echo_combo.addItems(
-            [f"Eco {i + 1} · {te:g} ms" for i, te in enumerate(series.echo_times_ms)]
+            [f"Echo {i + 1} · {te:g} ms" for i, te in enumerate(series.echo_times_ms)]
         )
         self.view.echo_combo.blockSignals(False)
         self.view.slice_slider.setRange(0, series.shape[2] - 1)
         self.view.slice_slider.setValue(series.shape[2] // 2)
-        self.view.metric_labels[0].setText(f"{series.data.shape[-1]} ecos")
+        self.view.metric_labels[0].setText(f"{series.data.shape[-1]} echoes")
         axes = " / ".join(nib.aff2axcodes(series.affine))
         self.view.orientation_label.setText(
-            f"Plano de aquisição · eixos do volume: {axes} · clique para inspecionar um voxel"
+            f"Acquisition plane · volume axes: {axes} · click to inspect a voxel"
         )
         self.invalidate()
+        self.view.source_view.reset_view()
         self.statusBar().showMessage(
-            "Aquisição carregada. Confira o protocolo, os ecos e a região antes de gerar mapas."
+            "Acquisition loaded. Check the protocol, echoes and region before fitting."
         )
 
     def open_mask(self):
         if self.task is not None or self.workspace.series is None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Abrir máscara binária", "", "NIfTI (*.nii *.nii.gz)"
+            self,
+            "Open binary mask",
+            "",
+            "NIfTI (*.nii *.nii.gz)",
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
             self._start_task(
                 lambda progress, cancelled: load_mask(path, self.workspace.series),
                 self._set_mask,
-                "Conferindo máscara e geometria…",
+                "Checking mask and geometry…",
             )
 
     def _set_mask(self, mask):
         self.workspace.set_mask(mask)
-        self.view.mask_label.setText(f"Região: máscara binária · {np.count_nonzero(mask):,} voxels")
+        self.view.mask_label.setText(f"Region: binary mask · {np.count_nonzero(mask):,} voxels")
         self.invalidate()
-        self.statusBar().showMessage(
-            "Máscara carregada. Gere novamente os mapas para aplicar a região."
-        )
+        self.statusBar().showMessage("Mask loaded. Run the analysis again to apply the region.")
 
     def clear_mask(self):
         if self.task is not None:
             return
         self.workspace.set_mask(None)
-        self.view.mask_label.setText("Região: volume completo")
+        self.view.mask_label.setText("Region: full volume")
         self.invalidate()
 
     def invalidate(self):
@@ -258,8 +295,7 @@ class MainWindow(QMainWindow):
         self.view.metric_labels[1].setText("—")
         self.view.metric_labels[2].setText("—")
         self.view.report_view.setPlainText(
-            "Análise pendente. Os resultados são invalidados quando os parâmetros "
-            "ou a região mudam."
+            "Analysis pending. Results are invalidated when the parameters or region change."
         )
         self._update_controls()
         self.render()
@@ -276,7 +312,7 @@ class MainWindow(QMainWindow):
                 series, mask=mask, options=options, progress=progress, cancelled=cancelled
             ),
             self._analysis_ready,
-            "Ajustando modelo T2…",
+            "Fitting T2 model…",
             cancellable=True,
         )
 
@@ -300,25 +336,28 @@ class MainWindow(QMainWindow):
         self.view.metric_labels[1].setText(f"{percentage:.1f}%")
         median = summary["median_t2_ms"]
         self.view.metric_labels[2].setText(
-            f"{median:.1f} ms" if median is not None else "Sem ajuste"
+            f"{median:.1f} ms" if median is not None else "No valid fit"
         )
         self.view.report_view.setPlainText(quality_text(analysis))
         self.statusBar().showMessage(
-            f"Análise concluída · {valid:,} de {selected:,} voxels na região têm ajuste válido. "
-            "Revise os mapas e as curvas."
+            f"Analysis complete · {valid:,} of {selected:,} selected voxels have a valid fit. "
+            "Review the maps and signal curves."
         )
         self.render()
+        self.view.map_view.apply_camera(self.view.source_view.camera_state())
 
     def cancel_task(self):
         if self.task is not None:
             self.task.requestInterruption()
             self.view.cancel_button.setEnabled(False)
-            self.statusBar().showMessage("Cancelando após o voxel atual…")
+            self.statusBar().showMessage("Cancelling after the current voxel…")
 
     def export_results(self):
         if self.task is not None or self.workspace.analysis is None:
             return
-        parent = QFileDialog.getExistingDirectory(self, "Selecionar pasta para os resultados")
+        parent = QFileDialog.getExistingDirectory(
+            self, "Select a results folder", options=QFileDialog.Option.DontUseNativeDialog
+        )
         if not parent:
             return
         name = "easyqmr-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -326,8 +365,8 @@ class MainWindow(QMainWindow):
         analysis = self.workspace.analysis
         self._start_task(
             lambda progress, cancelled: export_analysis(analysis, output),
-            lambda path: self.statusBar().showMessage(f"Análise exportada: {path}"),
-            "Exportando mapas e relatório…",
+            lambda path: self.statusBar().showMessage(f"Analysis exported: {path}"),
+            "Exporting maps and report…",
         )
 
     def _slice_changed(self):
@@ -344,38 +383,40 @@ class MainWindow(QMainWindow):
         if series is None:
             return
         z = self.view.slice_slider.value()
+        plane_affine = series.affine.copy()
+        plane_affine[:3, 3] += z * series.affine[:3, 2]
         echo = max(0, self.view.echo_combo.currentIndex())
-        self.view.slice_label.setText(f"Plano {z + 1} / {series.shape[2]}")
+        self.view.slice_label.setText(f"Slice {z + 1} / {series.shape[2]}")
         source = series.data[:, :, z, echo]
         finite = source[np.isfinite(source)]
         maximum = max(float(np.percentile(finite, 99)), 1e-10) if finite.size else 1
         self.view.source_view.show_image(
             source,
-            series.affine,
-            title=f"Sinal · TE {series.echo_times_ms[echo]:g} ms",
+            plane_affine,
+            title=f"Signal · TE {series.echo_times_ms[echo]:g} ms",
             limits=(0, maximum),
             selected=self.selected,
             mask=self.workspace.mask[:, :, z] if self.workspace.mask is not None else None,
         )
         analysis = self.workspace.analysis
         if analysis is None:
-            self.view.map_view.show_empty("Confira a aquisição e gere os mapas T2")
+            self.view.map_view.show_empty("Review the acquisition and run T2 fitting")
         else:
             result = analysis.result
             index = self.view.map_combo.currentIndex()
             if index == 0:
-                data, cmap, units = result.t2_ms, "inferno", "T2 (ms)"
+                data, cmap, units = result.t2_ms, "thermal", "T2 (ms)"
                 limits = self._map_limits["t2_ms"]
             elif index == 1:
-                data, cmap, units, limits = result.r_squared, "viridis", "R²", (-1, 1)
+                data, cmap, units, limits = result.r_squared, "quality", "R²", (-1, 1)
             elif index == 2:
-                data, cmap, units = result.rmse, "magma", "RMSE"
+                data, cmap, units = result.rmse, "error", "RMSE"
                 limits = self._map_limits["rmse"]
             else:
-                data, cmap, units, limits = result.status, "viridis", "Código de status", None
+                data, cmap, units, limits = result.status, "gray", "Status code", None
             self.view.map_view.show_image(
                 data[:, :, z],
-                series.affine,
+                plane_affine,
                 title=self.view.map_combo.currentText(),
                 cmap=cmap,
                 limits=limits,
@@ -392,7 +433,8 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             self._close_pending = True
             self.task.requestInterruption()
-            self.statusBar().showMessage("Aguardando a operação em andamento para encerrar…")
+            self.statusBar().showMessage("Waiting for the current operation before closing…")
             event.ignore()
         else:
+            self.view.shutdown()
             event.accept()

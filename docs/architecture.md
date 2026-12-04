@@ -34,6 +34,13 @@ São usados módulos e dataclasses; não há framework de injeção de dependên
 ORM, servidor web ou uma hierarquia genérica de modelos ainda inexistentes.
 O layout é separado do coordenador da janela e dos componentes de visualização.
 
+A apresentação usa Qt 6/PySide6 com painéis acopláveis e VTK para imagens e curvas.
+`vtkImageSliceMapper` renderiza o plano da aquisição; a affine completa é aplicada
+ao ator. A seleção transforma a posição física de volta para índices do volume.
+`vtkChartXY` exibe sinais originais e o modelo ajustado. Janela/nível e câmera são
+estado de apresentação e não alteram a entrada científica. A interface usa inglês
+e locale numérico `en_US`.
+
 ## Contratos científicos e espaciais
 
 - `EchoSeries.data`: `(x, y, z, eco)`, intensidades na escala original, incluindo

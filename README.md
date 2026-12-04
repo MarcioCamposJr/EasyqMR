@@ -20,12 +20,23 @@ python -m venv .venv
 
 No Linux/macOS, use `.venv/bin/python` e `.venv/bin/easyqmr`.
 Também é possível abrir com `python -m easyqmr` no ambiente instalado.
-O extra `desktop` instala Qt 6 (PySide6 Essentials) e Matplotlib; o núcleo e a
+O extra `desktop` instala Qt 6 (PySide6 Essentials) e VTK para imagens e gráficos; o núcleo e a
 CLI não dependem de Qt, OpenCV, DIPY ou SimpleITK.
+
+A interface é em **inglês**, com tema cinza escuro, painéis recolhíveis e VTK
+para imagens e curvas. O pacote VTK declara Matplotlib como dependência transitiva;
+o EasyqMR não o usa para renderizar a interface.
+
+Para reproduzir as versões do lockfile com `uv`:
+
+```powershell
+uv sync --locked --extra desktop --extra dev
+uv run --no-sync easyqmr
+```
 
 ## Fluxo desktop
 
-1. Use **Explorar demonstração** para testar dados inteiramente sintéticos,
+1. Use **Demo** para testar dados inteiramente sintéticos,
    ou abra uma aquisição NIfTI/DICOM.
 2. Confira a geometria, os tempos de eco e o protocolo de aquisição. Confirme
    que a aquisição é spin-echo multi-eco apropriada para o modelo T2.
@@ -39,6 +50,9 @@ CLI não dependem de Qt, OpenCV, DIPY ou SimpleITK.
 
 Mudar parâmetros, máscara ou aquisição invalida os resultados anteriores.
 A visualização usa os planos da aquisição, sem reorientação anatômica automática.
+Use **Cursor**, **Pan**, **Zoom**, **Window / level**, **Fit view** e **Auto levels**
+para interagir com as imagens. A roda percorre os cortes; Ctrl+roda ajusta o zoom.
+Origem e mapa compartilham o enquadramento e mantêm escalas de intensidade independentes.
 
 ## Formatos aceitos
 
@@ -106,10 +120,11 @@ python -m build
 Os testes geram sinais e arquivos sintéticos; não requerem dados de pacientes.
 Os testes desktop são executados quando o extra `desktop` está instalado.
 Em servidores sem tela, use `QT_QPA_PLATFORM=offscreen`.
+O teste que projeta e seleciona um voxel na imagem renderizada requer OpenGL:
+ative-o com `EASYQMR_RENDER_TESTS=1`. Os demais testes não exigem renderização.
 
 O código original está preservado em [archive/prototype](archive/prototype/README.md),
-fora do pacote instalado. Consulte também a [arquitetura](docs/architecture.md)
-e o [plano de evolução](docs/roadmap.md).
+fora do pacote instalado. Consulte também a [arquitetura](docs/architecture.md).
 
 Referências do modelo: [qMRLab mono_t2](https://qmrlab.readthedocs.io/en/master/mono_t2_batch.html)
 e [ajuste com limites no SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html).

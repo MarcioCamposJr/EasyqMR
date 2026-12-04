@@ -1,0 +1,29 @@
+name: Check EasyqMR
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --python ${{ matrix.python }} --extra desktop --extra dev
+      - run: uv run --no-sync ruff check src/easyqmr tests
+      - run: uv run --no-sync ruff format --check src/easyqmr tests
+      - run: uv run --no-sync python -m pytest -q
+      - run: uv build

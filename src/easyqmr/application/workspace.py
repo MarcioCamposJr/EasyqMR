@@ -13,7 +13,7 @@ class Workspace:
     series: EchoSeries | None = None
     mask: np.ndarray | None = None
     analysis: Analysis | None = None
-    label: str = "Nenhum volume aberto"
+    label: str = "No volume loaded"
 
     def replace(self, series: EchoSeries, label: str, mask=None):
         self.series, self.label, self.mask = series, label, mask

@@ -6,8 +6,9 @@ import sys
 def main() -> int:
     try:
         from PySide6.QtWidgets import QApplication
+        from vtkmodules.vtkCommonCore import vtkVersion  # noqa: F401
     except ImportError:
-        print('Install the desktop extra: pip install "easyqmr[desktop]"', file=sys.stderr)
+        print('Install desktop support from the project: pip install ".[desktop]"', file=sys.stderr)
         return 2
 
     from easyqmr.ui.theme import configure_theme

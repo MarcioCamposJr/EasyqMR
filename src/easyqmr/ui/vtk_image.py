@@ -1,0 +1,347 @@
+"""VTK acquisition-plane viewing with geometry-aware picking and native interactions."""
+
+import numpy as np
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QLabel, QStackedLayout, QVBoxLayout, QWidget
+from vtkmodules.vtkFiltersCore import vtkMarchingSquares
+from vtkmodules.vtkFiltersSources import vtkLineSource
+from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
+from vtkmodules.vtkRenderingCore import (
+    vtkActor,
+    vtkCellPicker,
+    vtkImageSlice,
+    vtkImageSliceMapper,
+    vtkPolyDataMapper,
+    vtkRenderer,
+)
+
+from easyqmr.ui.vtk_canvas import VTKCanvas
+from easyqmr.ui.vtk_support import ACCENT, BACKGROUND, MUTED, image_data, lookup_table, matrix4x4
+
+
+class ImageCanvas(VTKCanvas):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.last_position = None
+        self.press_position = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.last_position = self.press_position = event.position()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.last_position is not None:
+            delta = event.position() - self.last_position
+            self.last_position = event.position()
+            self.owner.drag(delta.x(), delta.y())
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if self.press_position is not None and self.owner.mode == "cursor":
+            if (event.position() - self.press_position).manhattanLength() < 5:
+                self.owner.pick(event.position().x(), event.position().y())
+        self.last_position = self.press_position = None
+        event.accept()
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.owner.zoom(np.exp(-steps * 0.15))
+        else:
+            self.owner.slice_step.emit(int(np.sign(steps)))
+        event.accept()
+
+
+class ImageViewer(QFrame):
+    voxel_clicked = Signal(int, int)
+    slice_step = Signal(int)
+    camera_changed = Signal(object)
+
+    def __init__(self, title):
+        super().__init__()
+        self.setObjectName("viewport")
+        self.setMinimumSize(240, 240)
+        self.mode = "cursor"
+        self._source = None
+        self._key = None
+        self._lut_key = None
+        self._affine = None
+        self._crosshairs = []
+        self._mask_actor = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.title = QLabel(title)
+        self.title.setObjectName("viewportTitle")
+        layout.addWidget(self.title)
+        self.stack = QStackedLayout()
+        empty_page = QWidget()
+        empty_layout = QVBoxLayout(empty_page)
+        self.empty_label = QLabel("Open a volume or explore the demo")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setObjectName("muted")
+        empty_layout.addWidget(self.empty_label)
+        self.stack.addWidget(empty_page)
+        self.canvas = ImageCanvas(self)
+        self.stack.addWidget(self.canvas)
+        layout.addLayout(self.stack, 1)
+        self.scale_label = QLabel("Wheel: slices   ·   Ctrl + wheel: zoom")
+        self.scale_label.setWordWrap(True)
+        self.scale_label.setObjectName("scaleLabel")
+        layout.addWidget(self.scale_label)
+        self.renderer = vtkRenderer()
+        self.renderer.SetBackground(*BACKGROUND)
+        self.canvas.GetRenderWindow().AddRenderer(self.renderer)
+        self.mapper = vtkImageSliceMapper()
+        self.mapper.SetOrientationToZ()
+        self.actor = vtkImageSlice()
+        self.actor.SetMapper(self.mapper)
+        self.actor.GetProperty().SetInterpolationTypeToNearest()
+        self.actor.GetProperty().UseLookupTableScalarRangeOn()
+        self.renderer.AddViewProp(self.actor)
+        self.scalar_bar = vtkScalarBarActor()
+        self.scalar_bar.SetPosition(0.88, 0.17)
+        self.scalar_bar.SetWidth(0.09)
+        self.scalar_bar.SetHeight(0.62)
+        self.scalar_bar.SetNumberOfLabels(4)
+        self.scalar_bar.GetLabelTextProperty().SetColor(*MUTED)
+        self.scalar_bar.GetLabelTextProperty().SetFontSize(10)
+        self.scalar_bar.GetLabelTextProperty().BoldOff()
+        self.scalar_bar.GetLabelTextProperty().ShadowOff()
+        self.scalar_bar.SetVisibility(False)
+        self.scalar_bar.PickableOff()
+        self.renderer.AddViewProp(self.scalar_bar)
+        self.picker = vtkCellPicker()
+        self.picker.SetTolerance(0.0001)
+        self.picker.PickFromListOn()
+        self.picker.AddPickList(self.actor)
+        self.stack.setCurrentIndex(0)
+
+    def show_empty(self, message):
+        self.empty_label.setText(message)
+        self.stack.setCurrentIndex(0)
+        self._key = None
+        self._lut_key = None
+        self._source = None
+        self._affine = None
+
+    def show_image(
+        self,
+        image,
+        affine,
+        *,
+        title,
+        cmap="gray",
+        limits=None,
+        colorbar=None,
+        selected=None,
+        statuses=False,
+        mask=None,
+    ):
+        image = np.asarray(image)
+        key = (image.__array_interface__["data"][0], image.shape, image.strides, cmap, statuses)
+        changed = key != self._key
+        if changed:
+            self._source, self._key = image, key
+            self.mapper.SetInputData(image_data(image))
+        self._default_limits = (-0.5, 5.5) if statuses else limits or (0, 1)
+        lut_key = (cmap, statuses, colorbar)
+        if self._lut_key != lut_key:
+            self._lut_key = lut_key
+            self.lut = lookup_table(cmap, self._default_limits, statuses=statuses)
+            self.actor.GetProperty().SetLookupTable(self.lut)
+        previous_affine = self._affine
+        self._affine = np.asarray(affine, dtype=float).copy()
+        self.actor.SetUserMatrix(matrix4x4(affine))
+        self.title.setText(title)
+        self._units = colorbar or "Intensity"
+        self._statuses = statuses
+        self.scalar_bar.SetLookupTable(self.lut)
+        self.scalar_bar.SetVisibility(colorbar is not None)
+        self.scalar_bar.SetLabelFormat("%.2f" if colorbar == "R²" else "%.3g")
+        self.stack.setCurrentIndex(1)
+        if previous_affine is None or image.shape != getattr(self, "_shape", None):
+            self._shape = image.shape
+            self.reset_view()
+        elif not np.allclose(previous_affine[:3, :3], affine[:3, :3]):
+            self.reset_view()
+        else:
+            delta = affine[:3, 3] - previous_affine[:3, 3]
+            camera = self.renderer.GetActiveCamera()
+            camera.SetPosition(np.array(camera.GetPosition()) + delta)
+            camera.SetFocalPoint(np.array(camera.GetFocalPoint()) + delta)
+        self._draw_mask(mask)
+        self._draw_crosshair(selected)
+        self._update_scale_label()
+        self.canvas.render_scene()
+
+    def _update_scale_label(self):
+        low, high = self.lut.GetRange()
+        self.scale_label.setText(
+            f"{self._units}  {low:g} — {high:g}  ·  Wheel: slices  ·  Ctrl+wheel: zoom"
+        )
+        if self._statuses:
+            self.scale_label.setText(
+                "0 Excluded · 1 Valid · 2 Signal · 3 Decay · 4 Failed · 5 Bound"
+            )
+
+    def reset_view(self):
+        if self._source is None:
+            return
+        affine = self._affine
+        center = (affine @ [*(np.array(self._source.shape) - 1) / 2, 0, 1])[:3]
+        normal = np.cross(affine[:3, 0], affine[:3, 1])
+        normal /= np.linalg.norm(normal)
+        camera = self.renderer.GetActiveCamera()
+        camera.SetFocalPoint(center)
+        camera.SetPosition(center + normal * 1000)
+        camera.SetViewUp(affine[:3, 1])
+        camera.OrthogonalizeViewUp()
+        camera.ParallelProjectionOn()
+        width = self._source.shape[0] * np.linalg.norm(affine[:3, 0])
+        height = self._source.shape[1] * np.linalg.norm(affine[:3, 1])
+        aspect = max(self.canvas.width(), 1) / max(self.canvas.height(), 1)
+        camera.SetParallelScale(max(height, width / aspect) * 0.55)
+        self.renderer.ResetCameraClippingRange()
+        self.canvas.render_scene()
+        self.camera_changed.emit(self.camera_state())
+
+    def reset_levels(self):
+        if self._source is not None:
+            self.lut.SetRange(*self._default_limits)
+            self._update_scale_label()
+            self.canvas.render_scene()
+
+    def camera_state(self):
+        camera = self.renderer.GetActiveCamera()
+        return {
+            "position": camera.GetPosition(),
+            "focal": camera.GetFocalPoint(),
+            "up": camera.GetViewUp(),
+            "scale": camera.GetParallelScale(),
+        }
+
+    def apply_camera(self, state):
+        if self._source is None:
+            return
+        camera = self.renderer.GetActiveCamera()
+        camera.SetPosition(state["position"])
+        camera.SetFocalPoint(state["focal"])
+        camera.SetViewUp(state["up"])
+        camera.SetParallelScale(state["scale"])
+        camera.ParallelProjectionOn()
+        self.renderer.ResetCameraClippingRange()
+        self.canvas.render_scene()
+
+    def set_mode(self, mode):
+        self.mode = mode
+        cursors = {
+            "cursor": Qt.CursorShape.CrossCursor,
+            "pan": Qt.CursorShape.OpenHandCursor,
+            "zoom": Qt.CursorShape.SizeVerCursor,
+            "window": Qt.CursorShape.SizeAllCursor,
+        }
+        self.canvas.setCursor(cursors[mode])
+
+    def zoom(self, factor):
+        if self._source is None:
+            return
+        camera = self.renderer.GetActiveCamera()
+        camera.SetParallelScale(float(np.clip(camera.GetParallelScale() * factor, 1e-4, 1e8)))
+        self.canvas.render_scene()
+        self.camera_changed.emit(self.camera_state())
+
+    def drag(self, dx, dy):
+        if self._source is None:
+            return
+        camera = self.renderer.GetActiveCamera()
+        if self.mode == "pan":
+            up = np.array(camera.GetViewUp())
+            right = np.cross(camera.GetDirectionOfProjection(), up)
+            step = 2 * camera.GetParallelScale() / max(self.canvas.height(), 1)
+            delta = (-dx * right + dy * up) * step
+            camera.SetPosition(np.array(camera.GetPosition()) + delta)
+            camera.SetFocalPoint(np.array(camera.GetFocalPoint()) + delta)
+            self.canvas.render_scene()
+            self.camera_changed.emit(self.camera_state())
+        elif self.mode == "zoom":
+            self.zoom(np.exp(dy * 0.01))
+        elif self.mode == "window" and not self._statuses:
+            low, high = self.lut.GetRange()
+            width = max((high - low) * np.exp(dx * 0.01), 1e-12)
+            center = (low + high) / 2 + dy * (high - low) * 0.005
+            self.lut.SetRange(center - width / 2, center + width / 2)
+            self._update_scale_label()
+            self.canvas.render_scene()
+
+    def pick(self, x, y):
+        if self._source is None:
+            return
+        rw = self.canvas.GetRenderWindow()
+        width, height = rw.GetSize()
+        display_x = x * width / max(self.canvas.width(), 1)
+        display_y = (self.canvas.height() - y - 1) * height / max(self.canvas.height(), 1)
+        if self.picker.Pick(display_x, display_y, 0, self.renderer):
+            self.pick_world(self.picker.GetPickPosition())
+
+    def pick_world(self, position):
+        """Map a physical pick through the full affine, including obliquity and shear."""
+        if self._source is None:
+            return
+        index = np.linalg.solve(self._affine, [*position, 1])[:2]
+        x, y = np.floor(index + 0.5).astype(int)
+        if 0 <= x < self._source.shape[0] and 0 <= y < self._source.shape[1]:
+            self.voxel_clicked.emit(int(x), int(y))
+
+    def _draw_mask(self, mask):
+        if self._mask_actor is not None:
+            self.renderer.RemoveActor(self._mask_actor)
+            self._mask_actor = None
+        if mask is None or not np.any(mask) or np.all(mask):
+            return
+        contour = vtkMarchingSquares()
+        contour.SetInputData(image_data(mask))
+        contour.SetValue(0, 0.5)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(contour.GetOutputPort())
+        mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        mapper.SetRelativeCoincidentTopologyLineOffsetParameters(-1, -1)
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.SetUserMatrix(matrix4x4(self._affine))
+        actor.GetProperty().SetColor(*ACCENT)
+        actor.GetProperty().SetLineWidth(1.3)
+        actor.PickableOff()
+        self.renderer.AddActor(actor)
+        self._mask_actor = actor
+
+    def _draw_crosshair(self, selected):
+        for actor in self._crosshairs:
+            self.renderer.RemoveActor(actor)
+        self._crosshairs.clear()
+        if selected is None:
+            return
+        x, y = selected
+        nx, ny = self._source.shape
+        normal = np.cross(self._affine[:3, 0], self._affine[:3, 1])
+        normal = normal / np.linalg.norm(normal) * 0.01
+        for start, end in [((x, 0), (x, ny - 1)), ((0, y), (nx - 1, y))]:
+            line = vtkLineSource()
+            line.SetPoint1((self._affine @ [*start, 0, 1])[:3] + normal)
+            line.SetPoint2((self._affine @ [*end, 0, 1])[:3] + normal)
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputConnection(line.GetOutputPort())
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.GetProperty().SetColor(*ACCENT)
+            actor.GetProperty().SetOpacity(0.55)
+            actor.PickableOff()
+            self.renderer.AddActor(actor)
+            self._crosshairs.append(actor)
+
+    def shutdown(self):
+        self.canvas.shutdown()
