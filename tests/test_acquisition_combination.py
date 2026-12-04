@@ -96,3 +96,12 @@ def test_invalid_parameters_do_not_mutate_originals(series, value):
 def test_combination_cannot_omit_or_duplicate_an_observation(series):
     with pytest.raises(ValueError, match="exactly once"):
         combine_acquisitions(individual_echoes(series)[:2], order=[(0, 0), (0, 0)])
+
+
+@pytest.mark.parametrize("identity", ["StudyInstanceUID", "FrameOfReferenceUID"])
+def test_dicoms_with_different_study_or_frame_identity_are_not_combined(series, identity):
+    first, second = individual_echoes(series)[:2]
+    first = replace(first, metadata={identity: "first"})
+    second = replace(second, metadata={identity: "second"})
+    with pytest.raises(ValueError, match=identity):
+        combine_acquisitions([first, second])

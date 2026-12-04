@@ -199,7 +199,8 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
         return vtk_to_numpy(capture.GetOutput().GetPointData().GetScalars()).copy()
 
     before = pixels()
-    start, end = position(1, 0), position(2, 1)
+    # Keep picks inside their voxels rather than exactly on an image boundary.
+    start, end = position(1.1, 0.2), position(2.1, 1.1)
     QApplication.sendEvent(
         viewer.canvas,
         QMouseEvent(

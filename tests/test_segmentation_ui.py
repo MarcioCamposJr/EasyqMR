@@ -99,8 +99,10 @@ def test_file_menu_imports_nifti_and_segmentation(
     desktop_window, nifti_path, series, tmp_path, monkeypatch
 ):
     import nibabel as nib
-    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from PySide6.QtWidgets import QDialog, QFileDialog
     from test_workflows import wait_task
+
+    from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
     window = desktop_window
     menu = window.menuBar().actions()[0].menu()
@@ -112,8 +114,15 @@ def test_file_menu_imports_nifti_and_segmentation(
     ):
         assert action in menu.actions()
     assert not window.import_mask_action.isEnabled()
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **kw: (str(nifti_path), ""))
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("10 30 60 90 120", True))
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a, **kw: ([str(nifti_path)], ""))
+
+    def review(dialog):
+        for row, te in zip(dialog.drafts[0], series.echo_times_ms, strict=True):
+            row["EchoTime"] = float(te)
+        dialog.accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(AcquisitionEditor, "exec", review)
     window.import_nifti_action.trigger()
     wait_task(window)
     assert window.workspace.acquisition is not None

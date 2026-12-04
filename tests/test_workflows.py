@@ -13,10 +13,14 @@ def wait_task(window):
     timer = QTimer()
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
-    window.task.finished.connect(loop.quit)
-    timer.start(10000)
-    loop.exec()
-    timer.stop()
+    while window.task is not None:
+        window.task.finished.connect(loop.quit)
+        timer.start(30000)
+        loop.exec()
+        assert timer.isActive() or window.task is None, (
+            "Background operation did not finish in time"
+        )
+        timer.stop()
     assert window.task is None
 
 

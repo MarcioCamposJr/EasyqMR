@@ -1,20 +1,28 @@
 """Project and workflow actions. Scientific operations stay in application services."""
 
 import csv
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMenu, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QTableWidgetItem,
+)
 
+from easyqmr.application.acquisitions import combine_datasets, import_acquisitions, parameter_rows
 from easyqmr.application.project import ObjectKind, ParametricMap, Project
 from easyqmr.application.regional import analyze_regions
 from easyqmr.application.segmentation import MaskEditor, rectangle_plane, threshold_mask
 from easyqmr.application.workspace import Workspace
-from easyqmr.core.acquisition import PARAMETERS, readonly
+from easyqmr.core.acquisition import readonly
 from easyqmr.io.acquisition import load_acquisition
 from easyqmr.io.project import load_project, save_project
+from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
 
 class ProjectActions:
@@ -221,8 +229,16 @@ class ProjectActions:
         rename = menu.addAction("Rename…")
         duplicate = menu.addAction("Duplicate")
         remove = menu.addAction("Remove")
+        combine = None
+        if node.kind == ObjectKind.DATASET:
+            menu.addSeparator()
+            combine = menu.addAction("Combine selected datasets…")
+            combine.setEnabled(len(self.selected_dataset_ids()) >= 2)
         action = menu.exec(browser.viewport().mapToGlobal(position))
         try:
+            if combine is not None and action == combine:
+                self.combine_selected()
+                return
             if action == rename:
                 name, accepted = QInputDialog.getText(
                     self.window, "Rename object", "Name:", text=node.name
@@ -401,33 +417,88 @@ class ProjectActions:
     def edit_protocol(self):
         if self.state.acquisition is None or self.window.task is not None:
             return
-        names = list(PARAMETERS)
-        parameter, accepted = QInputDialog.getItem(
-            self.window, "Edit acquisition parameters", "Parameter:", names, editable=False
+        ids = self.selected_dataset_ids() or [self.state.dataset_id]
+        nodes = [self.state.project.get(key, ObjectKind.DATASET) for key in ids]
+        dialog = AcquisitionEditor(
+            [node.payload for node in nodes], [node.name for node in nodes], parent=self.window
         )
-        if not accepted:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        acquisition = self.state.acquisition
-        unit = PARAMETERS[parameter][1]
-        existing = acquisition.parameters.get(parameter, [])
-        text, accepted = QInputDialog.getText(
-            self.window,
-            "Edit acquisition parameters",
-            f"One value per observation ({unit}); {acquisition.observation_count} values required:",
-            text=" ".join(f"{value:g}" for value in existing),
-        )
-        if not accepted:
-            return
-        try:
-            values = np.array([float(value) for value in text.split()])
-            parameters = {**acquisition.parameters, parameter: values}
-            updated = replace(acquisition, parameters=parameters)
-            self.state.project.revise(self.state.dataset_id, updated, f"edit {parameter}")
+        changed = False
+        for node, updated in zip(nodes, dialog.edited_acquisitions, strict=True):
+            if parameter_rows(node.payload) != parameter_rows(updated):
+                self.state.project.revise(node.id, updated, "edit acquisition parameters")
+                changed = True
+        if changed:
             self.state.activate_dataset(self.state.dataset_id)
             self.window.display_dataset()
             self.refresh(changed=True)
-        except ValueError as error:
-            self.window._show_error(str(error))
+
+    def selected_dataset_ids(self):
+        return [
+            key
+            for key in self.window.view.input_browser.object_ids()
+            if self.state.project.get(key).kind == ObjectKind.DATASET
+        ]
+
+    def _datasets_ready(self, nodes):
+        node = nodes[-1] if isinstance(nodes, list) else nodes
+        self.state.activate_dataset(node.id)
+        self.window.display_dataset()
+        self.window.view.input_browser.select_object(node.id)
+        self.refresh(changed=True)
+
+    def review_import(self, items):
+        labels, acquisitions = zip(*items, strict=True)
+        dialog = AcquisitionEditor(acquisitions, labels, mode="import", parent=self.window)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        updated, combine = dialog.edited_acquisitions, dialog.combine
+        name, order = dialog.name_edit.text(), dialog.observation_order
+        self.window._start_task(
+            lambda progress, cancelled: import_acquisitions(
+                self.state.project,
+                updated,
+                labels,
+                combine=combine,
+                name=name,
+                order=order,
+            ),
+            self._datasets_ready,
+            "Importing reviewed datasets…",
+        )
+
+    def combine_selected(self):
+        if self.window.task is not None:
+            return
+        ids = self.selected_dataset_ids()
+        if len(ids) < 2:
+            self.window._show_error(
+                "Select two or more image datasets in Inputs with Ctrl or Shift."
+            )
+            return
+        nodes = [self.state.project.get(key, ObjectKind.DATASET) for key in ids]
+        dialog = AcquisitionEditor(
+            [node.payload for node in nodes],
+            [node.name for node in nodes],
+            mode="combine",
+            parent=self.window,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        updated, name = dialog.edited_acquisitions, dialog.name_edit.text()
+        order = dialog.observation_order
+        self.window._start_task(
+            lambda progress, cancelled: combine_datasets(
+                self.state.project,
+                ids,
+                name,
+                acquisitions=updated,
+                order=order,
+            ),
+            self._datasets_ready,
+            "Combining image observations…",
+        )
 
     def analyze(self):
         if self.window.task is not None:

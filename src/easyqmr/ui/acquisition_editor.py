@@ -1,0 +1,281 @@
+"""Image-by-image protocol review for import, editing and dataset combination."""
+
+import json
+from types import SimpleNamespace
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from easyqmr.application.acquisitions import edit_parameters, parameter_rows, validate_combination
+from easyqmr.application.project import ObjectKind
+from easyqmr.core.acquisition import PARAMETERS
+from easyqmr.ui.object_browser import thumbnail
+
+TECHNIQUES = {
+    "Relaxometry": ("EchoTime", "InversionTime", "RepetitionTime", "FlipAngle"),
+    "Diffusion": ("BValue",),
+    "Time series": ("Time",),
+}
+
+
+class AcquisitionEditor(QDialog):
+    def __init__(self, acquisitions, labels, *, mode="edit", parent=None):
+        super().__init__(parent)
+        self.acquisitions = list(acquisitions)
+        self.labels = list(labels)
+        self.mode = mode
+        self.drafts = [parameter_rows(item) for item in acquisitions]
+        self.edited_acquisitions = None
+        self._current = None
+        self.setWindowTitle(
+            {
+                "edit": "Acquisition parameters",
+                "import": "Review imported images",
+                "combine": "Combine image datasets",
+            }[mode]
+        )
+        self.resize(1120, 760)
+        self.setMinimumSize(880, 640)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        title = QLabel(self.windowTitle())
+        title.setObjectName("effectTitle")
+        layout.addWidget(title)
+        count = sum(item.observation_count for item in acquisitions)
+        description = QLabel(
+            f"{len(acquisitions)} dataset(s) · {count} images · "
+            "Select an image on the left to review its acquisition parameters."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        self.combine_check = QCheckBox(
+            "Combine observations into one dataset; keep source datasets"
+        )
+        self.combine_check.setChecked(mode == "combine")
+        self.combine_check.setVisible(mode == "import")
+        layout.addWidget(self.combine_check)
+        self.name_row = QWidget()
+        name_layout = QFormLayout(self.name_row)
+        name_layout.setContentsMargins(0, 0, 0, 0)
+        self.name_edit = QLineEdit("Combined acquisition")
+        name_layout.addRow("Combined dataset name", self.name_edit)
+        layout.addWidget(self.name_row)
+        self.combine_check.toggled.connect(self._update_mode)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 12, 0)
+        left_layout.addWidget(QLabel("IMAGES / OBSERVATION ORDER"))
+        self.image_list = QListWidget()
+        self.image_list.setMinimumWidth(290)
+        self.image_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.image_list.setIconSize(QSize(56, 56))
+        for dataset_index, acquisition in enumerate(acquisitions):
+            for observation in range(acquisition.observation_count):
+                item = QListWidgetItem(
+                    f"{labels[dataset_index]}\nImage {observation + 1} / "
+                    f"{acquisition.observation_count}"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, (dataset_index, observation))
+                item.setIcon(
+                    thumbnail(
+                        SimpleNamespace(kind=ObjectKind.DATASET, payload=acquisition),
+                        56,
+                        observation=observation,
+                    )
+                )
+                item.setSizeHint(QSize(290, 68))
+                self.image_list.addItem(item)
+        self.image_list.currentItemChanged.connect(self._select_image)
+        left_layout.addWidget(self.image_list, 1)
+        order_controls = QHBoxLayout()
+        self.up_button = QPushButton("Move up")
+        self.down_button = QPushButton("Move down")
+        self.up_button.clicked.connect(lambda: self._move_image(-1))
+        self.down_button.clicked.connect(lambda: self._move_image(1))
+        order_controls.addWidget(self.up_button)
+        order_controls.addWidget(self.down_button)
+        left_layout.addLayout(order_controls)
+        splitter.addWidget(left)
+
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(12, 0, 0, 0)
+        self.image_title = QLabel()
+        self.image_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.image_title.setWordWrap(True)
+        self.image_title.setObjectName("effectTitle")
+        right_layout.addWidget(self.image_title)
+        self.image_info = QLabel()
+        self.image_info.setTextFormat(Qt.TextFormat.PlainText)
+        self.image_info.setWordWrap(True)
+        self.image_info.setObjectName("muted")
+        right_layout.addWidget(self.image_info)
+        self.tabs = QTabWidget()
+        self.fields = {}
+        for technique, parameters in TECHNIQUES.items():
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            note = QLabel(
+                "Enter measured acquisition values. Leave unavailable parameters blank. "
+                "Times use milliseconds; image intensities are preserved."
+            )
+            note.setWordWrap(True)
+            note.setObjectName("muted")
+            page_layout.addWidget(note)
+            form = QFormLayout()
+            form.setSpacing(16)
+            for key in parameters:
+                title, unit = PARAMETERS[key]
+                field = QLineEdit()
+                field.setPlaceholderText("Not set")
+                field.setAccessibleName(f"{title} ({unit})")
+                field.textEdited.connect(lambda value, parameter=key: self._edit(parameter, value))
+                self.fields[key] = field
+                form.addRow(f"{title} ({unit})", field)
+            page_layout.addLayout(form)
+            page_layout.addStretch()
+            copy = QPushButton("Copy this technique to selected images")
+            copy.setToolTip(
+                "Select multiple images on the left with Ctrl or Shift, "
+                "then copy the current image's values to them"
+            )
+            copy.clicked.connect(lambda checked=False, keys=parameters: self._copy_values(keys))
+            page_layout.addWidget(copy)
+            self.tabs.addTab(page, technique)
+        self.metadata_view = QPlainTextEdit()
+        self.metadata_view.setReadOnly(True)
+        self.tabs.addTab(self.metadata_view, "Original metadata")
+        right_layout.addWidget(self.tabs, 1)
+        self.protocol_status = QLabel()
+        self.protocol_status.setWordWrap(True)
+        right_layout.addWidget(self.protocol_status)
+        splitter.addWidget(right)
+        splitter.setSizes([320, 760])
+        layout.addWidget(splitter, 1)
+        self.error_label = QLabel()
+        self.error_label.setObjectName("acquisitionError")
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.error_label.setWordWrap(True)
+        layout.addWidget(self.error_label)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setText(
+            {
+                "import": "Import images",
+                "combine": "Create combined dataset",
+                "edit": "Save parameters",
+            }[mode]
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self._update_mode()
+        self.image_list.setCurrentRow(0)
+
+    @property
+    def combine(self):
+        return self.mode == "combine" or (self.mode == "import" and self.combine_check.isChecked())
+
+    @property
+    def observation_order(self):
+        return [
+            tuple(self.image_list.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.image_list.count())
+        ]
+
+    def _update_mode(self):
+        self.name_row.setVisible(self.combine)
+        if hasattr(self, "up_button"):
+            self.up_button.setEnabled(self.combine)
+            self.down_button.setEnabled(self.combine)
+
+    def _select_image(self, item, previous=None):
+        if item is None:
+            return
+        dataset, observation = item.data(Qt.ItemDataRole.UserRole)
+        self._current = (dataset, observation)
+        acquisition = self.acquisitions[dataset]
+        self.image_title.setText(f"{self.labels[dataset]} · image {observation + 1}")
+        self.image_info.setText(
+            f"{acquisition.source_format} · "
+            f"{' × '.join(str(value) for value in acquisition.shape)} voxels"
+        )
+        row = self.drafts[dataset][observation]
+        for key, field in self.fields.items():
+            value = row.get(key, "")
+            field.setText(f"{value:g}" if isinstance(value, (int, float)) else str(value))
+        self.metadata_view.setPlainText(
+            json.dumps(acquisition.metadata, ensure_ascii=False, indent=2, default=str)
+        )
+        self._update_status()
+
+    def _edit(self, key, value):
+        if self._current is not None:
+            dataset, observation = self._current
+            self.drafts[dataset][observation][key] = value
+            self.error_label.clear()
+            self._update_status()
+
+    def _copy_values(self, keys):
+        if self._current is None:
+            return
+        dataset, observation = self._current
+        values = self.drafts[dataset][observation]
+        for item in self.image_list.selectedItems():
+            target, index = item.data(Qt.ItemDataRole.UserRole)
+            for key in keys:
+                self.drafts[target][index][key] = values.get(key, "")
+        self._update_status()
+
+    def _move_image(self, direction):
+        index = self.image_list.currentRow()
+        target = index + direction
+        if self.combine and 0 <= target < self.image_list.count():
+            item = self.image_list.takeItem(index)
+            self.image_list.insertItem(target, item)
+            self.image_list.setCurrentItem(item)
+
+    def _update_status(self):
+        rows = [self.drafts[i][j] for i, j in self.observation_order]
+        missing = sum(row.get("EchoTime") in (None, "") for row in rows)
+        self.protocol_status.setText(
+            f"Echo time: {len(rows) - missing} / {len(rows)} images configured. "
+            "T2/T2* fitting requires at least three distinct positive echo times. "
+            "Other technique parameters can be stored independently of the fitting models."
+        )
+
+    def accept(self):
+        try:
+            updated = [
+                edit_parameters(item, rows)
+                for item, rows in zip(self.acquisitions, self.drafts, strict=True)
+            ]
+            if self.combine:
+                validate_combination(updated)
+                if not self.name_edit.text().strip():
+                    raise ValueError("Enter a name for the combined dataset.")
+            self.edited_acquisitions = updated
+        except ValueError as error:
+            self.error_label.setText(str(error))
+            return
+        super().accept()

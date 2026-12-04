@@ -13,10 +13,10 @@ from PySide6.QtWidgets import (
 from easyqmr.application.project import ObjectKind
 
 
-def thumbnail(node, size=36):
+def thumbnail(node, size=36, *, observation=0):
     payload = node.payload
     if node.kind == ObjectKind.DATASET:
-        data = payload.observations[..., 0]
+        data = payload.observations[..., observation]
     elif node.kind == ObjectKind.SEGMENTATION:
         data = payload.mask
     elif node.kind == ObjectKind.MAP:

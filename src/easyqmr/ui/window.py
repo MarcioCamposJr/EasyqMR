@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
-    QInputDialog,
     QMainWindow,
     QMessageBox,
 )
@@ -22,7 +21,7 @@ from easyqmr.core.models import MODELS
 from easyqmr.core.spatial import acquisition_plane
 from easyqmr.core.t2 import FitOptions
 from easyqmr.io.acquisition import load_acquisition
-from easyqmr.io.dicom import load_dicom_acquisition
+from easyqmr.io.dicom import load_dicom_acquisitions
 from easyqmr.io.export import export_analysis
 from easyqmr.io.series import load_mask
 from easyqmr.ui.layout import WorkspaceView
@@ -37,6 +36,7 @@ class MainWindow(QMainWindow):
         self.workspace = Workspace()
         self.task = None
         self._handler = None
+        self._after_task = None
         self._close_pending = False
         self.selected = None
         self.cursor_ijk = None
@@ -211,6 +211,9 @@ class MainWindow(QMainWindow):
         self.view.protocol_button.setEnabled(loaded and not busy and current)
         self.view.parameter_panel.setEnabled(fitting and not busy and current)
         self.import_mask_action.setEnabled(loaded and not busy and current)
+        self.view.combine_button.setEnabled(
+            not busy and len(self.project_actions.selected_dataset_ids()) >= 2
+        )
         self.view.clear_mask_button.setEnabled(
             loaded and not busy and self.workspace.mask_id is not None
         )
@@ -289,7 +292,11 @@ class MainWindow(QMainWindow):
         self.view.cancel_button.hide()
         self._update_controls()
         if self._close_pending:
+            self._after_task = None
             self.close()
+        elif self._after_task is not None:
+            callback, self._after_task = self._after_task, None
+            callback()
 
     def _progress_changed(self, completed, total):
         self.view.progress.setRange(0, 100)
@@ -309,34 +316,21 @@ class MainWindow(QMainWindow):
     def open_nifti(self):
         if self.task is not None:
             return
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Open NIfTI dataset",
+            "Import NIfTI datasets",
             "",
             "NIfTI (*.nii *.nii.gz)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
-        if not path:
-            return
-        text, accepted = QInputDialog.getText(
-            self,
-            "Echo times",
-            "Echo times in ms, in volume order, separated by spaces.\n"
-            "Leave blank to use sidecar metadata or import an anatomical image.",
-        )
-        if not accepted:
-            return
-        try:
-            times = [float(value) for value in text.split()] if text.strip() else None
-        except ValueError:
-            self._show_error("Use numeric echo times separated by spaces, with a decimal point.")
+        if not paths:
             return
         self._start_task(
-            lambda progress, cancelled: load_acquisition(
-                path, {"EchoTime": np.asarray(times)} if times is not None else None
-            ),
-            lambda acquisition: self.set_acquisition(acquisition, Path(path).name),
-            "Importing NIfTI…",
+            lambda progress, cancelled: [
+                (Path(path).name, load_acquisition(path)) for path in paths
+            ],
+            self._review_import_when_idle,
+            "Reading NIfTI images and acquisition metadata…",
         )
 
     def open_dicom(self):
@@ -344,15 +338,21 @@ class MainWindow(QMainWindow):
             return
         path = QFileDialog.getExistingDirectory(
             self,
-            "Select one classic DICOM MR series",
+            "Select a folder containing classic DICOM MR series",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
             self._start_task(
-                lambda progress, cancelled: load_dicom_acquisition(path),
-                lambda acquisition: self.set_acquisition(acquisition, "DICOM series"),
-                "Checking DICOM series and geometry…",
+                lambda progress, cancelled: [
+                    (item.metadata.get("SeriesDescription") or "DICOM series", item)
+                    for item in load_dicom_acquisitions(path)
+                ],
+                self._review_import_when_idle,
+                "Reading DICOM series and checking their geometry…",
             )
+
+    def _review_import_when_idle(self, items):
+        self._after_task = lambda: self.project_actions.review_import(items)
 
     def set_series(self, series, source_label, mask=None):
         self.workspace.replace(series, source_label, mask)
