@@ -3,6 +3,7 @@
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -26,6 +27,7 @@ class SegmentationPanel(QWidget):
         self.controller = controller
         self.setObjectName("segmentationEditor")
         self.current_effect = None
+        self.preview_active = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 12)
         layout.setSpacing(10)
@@ -114,26 +116,47 @@ class SegmentationPanel(QWidget):
         self.threshold_upper = self._number(1000)
         bounds.addRow("Lower intensity", self.threshold_lower)
         bounds.addRow("Upper intensity", self.threshold_upper)
+        self.plane_combo = QComboBox()
+        for text, axis in [("Plane K", 2), ("Plane J", 1), ("Plane I", 0)]:
+            self.plane_combo.addItem(text, axis)
+        bounds.addRow("Target plane", self.plane_combo)
         self.options.addWidget(threshold_page)
-        rectangle_page = QWidget()
-        rectangle_layout = QFormLayout(rectangle_page)
-        rectangle_layout.setContentsMargins(0, 0, 0, 0)
         self.region_scope = QComboBox()
         self.region_scope.addItems(["Current slice", "All slices"])
-        rectangle_layout.addRow("Slice extent", self.region_scope)
-        self.options.addWidget(rectangle_page)
         options.addWidget(self.options)
+        self.scope_options = QWidget()
+        scope_layout = QFormLayout(self.scope_options)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.addRow("Slice extent", self.region_scope)
+        options.addWidget(self.scope_options)
         options.addStretch()
         self.apply_button = QPushButton("Create segment")
         self.apply_button.setObjectName("primary")
         self.apply_button.clicked.connect(self.apply)
         footer = QHBoxLayout()
         footer.addWidget(self.apply_button)
+        self.preview_toggle = QCheckBox("Live preview")
+        self.preview_toggle.setChecked(True)
+        self.preview_toggle.setToolTip("Preview changes without saving or modifying a segment")
+        footer.addWidget(self.preview_toggle)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setToolTip("Cancel the draft (Esc)")
+        self.cancel_button.clicked.connect(controller.cancel_segmentation_preview)
+        footer.addWidget(self.cancel_button)
         footer.addStretch()
         options.addLayout(footer)
+        self.feedback = QLabel("Choose a tool to preview a new ROI.")
+        self.feedback.setObjectName("muted")
+        self.feedback.setWordWrap(True)
+        options.addWidget(self.feedback)
         body.addLayout(options, 1)
         layout.addLayout(body, 1)
         self.select_effect("threshold", activate=False)
+        for widget in (self.threshold_lower, self.threshold_upper):
+            widget.valueChanged.connect(self.parameters_changed)
+        self.plane_combo.currentIndexChanged.connect(self.parameters_changed)
+        self.region_scope.currentIndexChanged.connect(self.parameters_changed)
+        self.preview_toggle.toggled.connect(self.parameters_changed)
 
     @staticmethod
     def _number(value):
@@ -155,24 +178,34 @@ class SegmentationPanel(QWidget):
             "fill holes": "Fill holes",
         }
         descriptions = {
-            "threshold": "Create a new segment from an intensity range in the current observation. "
-            "Apply the range to the full volume.",
+            "threshold": "Preview an intensity range in the current observation, "
+            "then save it as a new segment.",
             "rectangle": "Drag a rectangle in a source image to create a new segment. "
             "Choose whether to include the current slice or all slices.",
-            "dilate": "Expand the active segment by one voxel in 3D.",
-            "erode": "Shrink the active segment by one voxel in 3D.",
-            "fill holes": "Fill enclosed holes in the active segment in 3D.",
+            "dilate": "Expand the active segment by one voxel, respecting its slice extent.",
+            "erode": "Shrink the active segment by one voxel, respecting its slice extent.",
+            "fill holes": "Fill enclosed holes, respecting the segment's slice extent.",
         }
         for key, button in self.effect_buttons.items():
             button.setToolTip(descriptions[key])
         self.effect_title.setText(titles[name])
         self.description.setText(descriptions[name])
-        self.options.setCurrentIndex({"threshold": 1, "rectangle": 2}.get(name, 0))
+        self.options.setCurrentIndex(1 if name == "threshold" else 0)
+        self.scope_options.setVisible(name in ("threshold", "rectangle"))
+        self.preview_toggle.setVisible(name in ("threshold", "rectangle"))
         self.apply_button.setVisible(name != "rectangle")
         self.apply_button.setText("Create segment" if name == "threshold" else "Apply to segment")
         if activate:
+            self.preview_active = True
             self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
             self.controller._update_controls()
+            self.controller.render()
+
+    def parameters_changed(self):
+        self.preview_active = True
+        if hasattr(self.controller, "project_actions"):
+            self.controller.project_actions.rectangle_draft = None
+            self.controller.render()
 
     def clear_rectangle(self):
         if self.current_effect == "rectangle":
@@ -183,6 +216,8 @@ class SegmentationPanel(QWidget):
             self.effect_title.setText("Choose a segmentation tool")
             self.description.setText("Create a new segment or select one in Outputs to refine it.")
             self.options.setCurrentIndex(0)
+            self.scope_options.hide()
+            self.preview_toggle.hide()
             self.apply_button.hide()
 
     def update_state(self, *, enabled, mask_id, editor, description):

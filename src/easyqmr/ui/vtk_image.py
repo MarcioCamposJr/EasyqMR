@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkFiltersCore import vtkMarchingSquares
 from vtkmodules.vtkFiltersSources import vtkLineSource
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
@@ -45,6 +46,8 @@ class ImageCanvas(VTKCanvas):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.last_position = self.press_position = event.position()
+            if self.owner.mode == "rectangle":
+                self._preview_rectangle(event.position())
             event.accept()
 
     def mouseDoubleClickEvent(self, event):
@@ -57,6 +60,8 @@ class ImageCanvas(VTKCanvas):
             delta = event.position() - self.last_position
             self.last_position = event.position()
             self.owner.drag(delta.x(), delta.y())
+            if self.owner.mode == "rectangle":
+                self._preview_rectangle(event.position())
         event.accept()
 
     def mouseReleaseEvent(self, event):
@@ -69,7 +74,14 @@ class ImageCanvas(VTKCanvas):
             if start is not None and end is not None:
                 self.owner.rectangle_selected.emit(*start, *end)
         self.last_position = self.press_position = None
+        self.owner.rectangle_finished.emit()
         event.accept()
+
+    def _preview_rectangle(self, position):
+        start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
+        end = self.owner.screen_index(position.x(), position.y())
+        if start is not None and end is not None:
+            self.owner.rectangle_preview.emit(*start, *end)
 
     def wheelEvent(self, event):
         steps = event.angleDelta().y() / 120
@@ -85,6 +97,8 @@ class ImageViewer(QFrame):
     slice_step = Signal(int)
     camera_changed = Signal(object)
     rectangle_selected = Signal(int, int, int, int)
+    rectangle_preview = Signal(int, int, int, int)
+    rectangle_finished = Signal()
     maximize_requested = Signal(object)
     plane_changed = Signal()
 
@@ -100,6 +114,8 @@ class ImageViewer(QFrame):
         self._affine = None
         self._crosshairs = []
         self._mask_actor = None
+        self._mask_fill = None
+        self._preview_actor = self._preview_fill = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -209,6 +225,7 @@ class ImageViewer(QFrame):
         selected=None,
         statuses=False,
         mask=None,
+        preview=None,
     ):
         image = np.asarray(image)
         key = (image.__array_interface__["data"][0], image.shape, image.strides, cmap, statuses)
@@ -243,6 +260,7 @@ class ImageViewer(QFrame):
             camera.SetPosition(np.array(camera.GetPosition()) + delta)
             camera.SetFocalPoint(np.array(camera.GetFocalPoint()) + delta)
         self._draw_mask(mask)
+        self._draw_preview(preview)
         self._draw_crosshair(selected)
         self._update_scale_label()
         self.canvas.render_scene()
@@ -396,13 +414,44 @@ class ImageViewer(QFrame):
         return None
 
     def _draw_mask(self, mask):
-        if self._mask_actor is not None:
-            self.renderer.RemoveActor(self._mask_actor)
-            self._mask_actor = None
-        if mask is None or not np.any(mask) or np.all(mask):
-            return
+        self._mask_actor, self._mask_fill = self._draw_overlay(
+            mask, (self._mask_actor, self._mask_fill), ACCENT, 0.16
+        )
+
+    def _draw_preview(self, mask):
+        self._preview_actor, self._preview_fill = self._draw_overlay(
+            mask, (self._preview_actor, self._preview_fill), (1.0, 0.68, 0.27), 0.32
+        )
+
+    def _draw_overlay(self, mask, previous, color, opacity):
+        for actor in previous:
+            if actor is not None:
+                self.renderer.RemoveViewProp(actor)
+        if mask is None or not np.any(mask):
+            return None, None
+        lut = vtkLookupTable()
+        lut.SetNumberOfTableValues(2)
+        lut.SetRange(0, 1)
+        lut.Build()
+        lut.SetTableValue(0, 0, 0, 0, 0)
+        lut.SetTableValue(1, *color, opacity)
+        fill_mapper = vtkImageSliceMapper()
+        fill_mapper.SetInputData(image_data(mask))
+        fill = vtkImageSlice()
+        fill.SetMapper(fill_mapper)
+        fill.GetProperty().SetLookupTable(lut)
+        fill.GetProperty().UseLookupTableScalarRangeOn()
+        fill.GetProperty().SetInterpolationTypeToNearest()
+        affine = self._affine.copy()
+        normal = np.cross(affine[:3, 0], affine[:3, 1])
+        affine[:3, 3] += normal / np.linalg.norm(normal) * 0.02
+        fill.SetUserMatrix(matrix4x4(affine))
+        fill.PickableOff()
+        self.renderer.AddViewProp(fill)
         contour = vtkMarchingSquares()
-        contour.SetInputData(image_data(mask))
+        padded = image_data(np.pad(mask, 1))
+        padded.SetOrigin(-1, -1, 0)
+        contour.SetInputData(padded)
         contour.SetValue(0, 0.5)
         mapper = vtkPolyDataMapper()
         mapper.SetInputConnection(contour.GetOutputPort())
@@ -411,12 +460,12 @@ class ImageViewer(QFrame):
         mapper.ScalarVisibilityOff()
         actor = vtkActor()
         actor.SetMapper(mapper)
-        actor.SetUserMatrix(matrix4x4(self._affine))
-        actor.GetProperty().SetColor(*ACCENT)
-        actor.GetProperty().SetLineWidth(1.3)
+        actor.SetUserMatrix(matrix4x4(affine))
+        actor.GetProperty().SetColor(*color)
+        actor.GetProperty().SetLineWidth(1.7)
         actor.PickableOff()
         self.renderer.AddActor(actor)
-        self._mask_actor = actor
+        return actor, fill
 
     def _draw_crosshair(self, selected):
         for actor in self._crosshairs:

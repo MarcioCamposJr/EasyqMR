@@ -6,7 +6,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
@@ -47,6 +47,8 @@ class MainWindow(QMainWindow):
         self.view = WorkspaceView(self)
         self.setCentralWidget(self.view)
         self.project_actions = ProjectActions(self)
+        self.cancel_preview_shortcut = QShortcut(QKeySequence("Escape"), self)
+        self.cancel_preview_shortcut.activated.connect(self.cancel_segmentation_preview)
         self._build_menu()
         self.project_actions.switch_stage(0)
         self._update_controls()
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
             button.setChecked(name == mode)
         self.view.tool_group.setExclusive(True)
         if mode != "rectangle":
+            self.project_actions.rectangle_draft = None
             self.view.segmentation_panel.clear_rectangle()
         for viewer in (
             self.view.source_view,
@@ -116,6 +119,20 @@ class MainWindow(QMainWindow):
             self.view.plane_j_view,
         ):
             viewer.set_mode(mode)
+
+    def cancel_segmentation_preview(self):
+        self.view.segmentation_panel.preview_active = False
+        if hasattr(self, "project_actions"):
+            self.project_actions.rectangle_draft = None
+            for viewer in (
+                self.view.source_view,
+                self.view.map_view,
+                self.view.plane_i_view,
+                self.view.plane_j_view,
+            ):
+                viewer.canvas.last_position = viewer.canvas.press_position = None
+            self.set_interaction_mode("cursor")
+            self.render()
 
     def reset_views(self):
         self.view.source_view.reset_view()
@@ -153,6 +170,15 @@ class MainWindow(QMainWindow):
 
     def _set_cursor(self, cursor):
         self._active_probe = None
+        if self.project_actions.rectangle_draft is not None:
+            for viewer in (
+                self.view.source_view,
+                self.view.map_view,
+                self.view.plane_i_view,
+                self.view.plane_j_view,
+            ):
+                viewer.canvas.last_position = viewer.canvas.press_position = None
+        self.project_actions.rectangle_draft = None
         self.cursor_ijk = tuple(cursor)
         self.selected = tuple(cursor[:2])
         self.render()
@@ -345,6 +371,8 @@ class MainWindow(QMainWindow):
             return
         self.selected = None
         self._active_probe = None
+        self.project_actions.rectangle_draft = None
+        self.view.segmentation_panel.preview_active = False
         self.cursor_ijk = tuple(size // 2 for size in acquisition.shape)
         self.view.source_view.show_empty("Loading acquisition…")
         self.view.plane_i_view.show_empty("Loading acquisition…")
@@ -383,8 +411,13 @@ class MainWindow(QMainWindow):
         volume = acquisition.observations[..., 0]
         finite = volume[np.isfinite(volume) & (volume > 0)]
         if finite.size:
-            self.view.segmentation_panel.threshold_lower.setValue(float(np.percentile(finite, 5)))
-            self.view.segmentation_panel.threshold_upper.setValue(float(np.max(finite)))
+            for widget, value in [
+                (self.view.segmentation_panel.threshold_lower, float(np.percentile(finite, 5))),
+                (self.view.segmentation_panel.threshold_upper, float(np.max(finite))),
+            ]:
+                widget.blockSignals(True)
+                widget.setValue(value)
+                widget.blockSignals(False)
         self.view.mask_label.setText(self.mask_description())
         if not keep_analysis:
             self.invalidate()
@@ -615,7 +648,13 @@ class MainWindow(QMainWindow):
             remaining = [value for value in range(3) if value != axis]
             crosshair = tuple(self.cursor_ijk[value] for value in remaining)
             viewer.show_image(
-                plane, transform, title="Source", limits=(0, maximum), selected=crosshair, mask=mask
+                plane,
+                transform,
+                title="Source",
+                limits=(0, maximum),
+                selected=crosshair,
+                mask=mask,
+                preview=self.project_actions.preview_for_plane(axis, position, observation),
             )
             viewer.slice_label.setText(f"{position + 1} / {acquisition.shape[axis]}")
         map_id = self.view.map_combo.currentData()

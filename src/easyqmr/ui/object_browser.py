@@ -3,7 +3,12 @@
 import numpy as np
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QTreeWidgetItemIterator,
+)
 
 from easyqmr.application.project import ObjectKind
 
@@ -18,7 +23,17 @@ def thumbnail(node):
         data = payload.values
     else:
         return QIcon()
-    plane = data[:, :, data.shape[2] // 2].T[::-1]
+    axis = payload.plane_axis if node.kind == ObjectKind.SEGMENTATION else None
+    axis = 2 if axis is None else axis
+    index = data.shape[axis] // 2
+    if node.kind == ObjectKind.SEGMENTATION:
+        if payload.slice_index is not None:
+            index = payload.slice_index
+        else:
+            occupied = np.flatnonzero(np.any(data, axis=tuple(i for i in range(3) if i != axis)))
+            if occupied.size:
+                index = int(occupied[len(occupied) // 2])
+    plane = np.take(data, index, axis=axis).T[::-1]
     step = max(1, max(plane.shape) // 40)
     plane = plane[::step, ::step]
     finite = plane[np.isfinite(plane)]
@@ -56,6 +71,18 @@ class ObjectBrowser(QTreeWidget):
             if item.data(0, Qt.ItemDataRole.UserRole)
         ]
 
+    def select_object(self, object_id):
+        iterator = QTreeWidgetItemIterator(self)
+        while iterator.value():
+            item = iterator.value()
+            if item.data(0, Qt.ItemDataRole.UserRole) == object_id:
+                self.blockSignals(True)
+                self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+                self.scrollToItem(item)
+                self.blockSignals(False)
+                return
+            iterator += 1
+
     def populate(self, project, stage, side):
         states = {node.id: project.is_stale(node.id) for node in project.objects.values()}
         signature = (
@@ -82,10 +109,17 @@ class ObjectBrowser(QTreeWidget):
             name = node.name
             if node.kind == ObjectKind.MAP and node.payload.unit:
                 name += f" ({node.payload.unit})"
+            if node.kind == ObjectKind.SEGMENTATION:
+                name += "\n" + node.payload.location_label
             item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
             item.setData(0, Qt.ItemDataRole.UserRole, node.id)
             item.setIcon(0, thumbnail(node))
             item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
+            if node.kind == ObjectKind.SEGMENTATION:
+                source = project.get(node.parents[0].id).name if node.parents else "Unknown source"
+                item.setToolTip(
+                    0, f"{node.name}\n{source}\n{node.payload.location_label}\n{node.operation}"
+                )
             if stale:
                 item.setForeground(1, QColor("#e2b277"))
             if node.id == current_id:

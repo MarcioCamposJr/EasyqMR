@@ -66,6 +66,7 @@ def test_threshold_options_create_a_new_segment_and_report_invalid_range(
     window.set_series(series, "Source")
     panel = window.view.segmentation_panel
     panel.effect_buttons["threshold"].click()
+    panel.region_scope.setCurrentIndex(1)
     panel.threshold_lower.setValue(400)
     panel.threshold_upper.setValue(900)
     panel.apply_button.click()

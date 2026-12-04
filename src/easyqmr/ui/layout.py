@@ -138,6 +138,14 @@ class WorkspaceView(QWidget):
                     *points, axis=target.plane_axis
                 )
             )
+            viewer.rectangle_preview.connect(
+                lambda *points, target=viewer: controller.project_actions.preview_rectangle(
+                    target.plane_axis, points
+                )
+            )
+            viewer.rectangle_finished.connect(
+                lambda: controller.project_actions.finish_rectangle_preview()
+            )
             viewer.plane_changed.connect(controller.render)
             viewer.maximize_requested.connect(
                 lambda target: controller.project_actions.maximize_viewer(target)
@@ -391,6 +399,9 @@ class WorkspaceView(QWidget):
         self.output_dock.setObjectName("outputDock")
         self.output_browser = ObjectBrowser()
         self.output_browser.currentItemChanged.connect(
+            lambda *_: controller.project_actions.selected(self.output_browser)
+        )
+        self.output_browser.itemClicked.connect(
             lambda *_: controller.project_actions.selected(self.output_browser)
         )
         self.output_browser.customContextMenuRequested.connect(

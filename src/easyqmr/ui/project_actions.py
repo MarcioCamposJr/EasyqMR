@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog, QMenu, QMessageBox, QTa
 
 from easyqmr.application.project import ObjectKind, ParametricMap, Project
 from easyqmr.application.regional import analyze_regions
-from easyqmr.application.segmentation import MaskEditor, threshold_mask
+from easyqmr.application.segmentation import MaskEditor, rectangle_plane, threshold_mask
 from easyqmr.application.workspace import Workspace
 from easyqmr.core.acquisition import PARAMETERS, readonly
 from easyqmr.io.acquisition import load_acquisition
@@ -24,6 +24,7 @@ class ProjectActions:
         self.dirty = False
         self.editor = MaskEditor(window.workspace.project)
         self.display_limits = {}
+        self.rectangle_draft = None
 
     @property
     def state(self):
@@ -35,6 +36,8 @@ class ProjectActions:
         view.layout_combo.setVisible(self.state.stage != "preparation")
         view.input_browser.populate(self.state.project, self.state.stage, "inputs")
         view.output_browser.populate(self.state.project, self.state.stage, "outputs")
+        if changed and self.state.stage == "preparation" and self.state.mask_id:
+            view.output_browser.select_object(self.state.mask_id)
         view.output_dock.setWindowTitle(
             {
                 "preparation": "Outputs · Segmentations",
@@ -124,7 +127,32 @@ class ProjectActions:
                 self.window.display_dataset()
             elif node.kind == ObjectKind.SEGMENTATION:
                 if self.state.stage != "analysis":
+                    self.window.cancel_segmentation_preview()
+                    parent = node.parents[0]
+                    if self.state.dataset_id != parent.id:
+                        self.state.activate_dataset(parent.id, parent.revision)
+                        self.window.display_dataset()
                     self.state.activate_mask(node.id)
+                    if node.payload.focus_ijk is not None:
+                        self.window._set_cursor(node.payload.focus_ijk)
+                    if node.payload.observation_index is not None:
+                        self.window.view.echo_combo.setCurrentIndex(node.payload.observation_index)
+                    if node.payload.plane_axis is not None:
+                        viewers = (
+                            self.window.view.source_view,
+                            self.window.view.plane_i_view,
+                            self.window.view.plane_j_view,
+                        )
+                        if not any(
+                            viewer.plane_axis == node.payload.plane_axis for viewer in viewers
+                        ):
+                            combo = self.window.view.source_view.plane_combo
+                            combo.setCurrentIndex(combo.findData(node.payload.plane_axis))
+                        self.maximized = None
+                        target = self.window.view.segmentation_panel.plane_combo
+                        target.blockSignals(True)
+                        target.setCurrentIndex(target.findData(node.payload.plane_axis))
+                        target.blockSignals(False)
                     self.window.display_mask()
             elif node.kind == ObjectKind.FIT:
                 self.activate_run(node.id)
@@ -238,20 +266,96 @@ class ProjectActions:
             view.segmentation_panel.threshold_lower.value(),
             view.segmentation_panel.threshold_upper.value(),
         )
+        panel = view.segmentation_panel
+        axis = panel.plane_combo.currentData()
+        index = self.window.cursor_ijk[axis]
+        all_slices = panel.region_scope.currentIndex() == 1
+        if not all_slices:
+            selection = [slice(None)] * 3
+            selection[axis] = index
+            selected = mask[tuple(selection)].copy()
+            mask[:] = False
+            mask[tuple(selection)] = selected
+        focus = list(self.window.cursor_ijk)
+        for dimension in range(3):
+            occupied = np.flatnonzero(
+                np.any(mask, axis=tuple(i for i in range(3) if i != dimension))
+            )
+            if occupied.size:
+                focus[dimension] = int(occupied[len(occupied) // 2])
         self.state.set_mask(
             mask,
             f"Threshold ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
             method=f"threshold observation {view.echo_combo.currentIndex()}, "
             f"range [{view.segmentation_panel.threshold_lower.value()}, "
             f"{view.segmentation_panel.threshold_upper.value()}]",
+            plane_axis=axis,
+            slice_index=None if all_slices else index,
+            observation_index=view.echo_combo.currentIndex(),
+            focus_ijk=tuple(focus),
         )
+        panel.preview_active = False
         self.window.display_mask()
         self.refresh(changed=True)
+
+    def preview_rectangle(self, axis, bounds):
+        if self.state.acquisition is None or self.window.task is not None:
+            return
+        self.rectangle_draft = (axis, self.window.cursor_ijk[axis], bounds)
+        self.window.render()
+
+    def finish_rectangle_preview(self):
+        self.rectangle_draft = None
+        self.window.render()
+
+    def preview_for_plane(self, axis, index, observation):
+        panel = self.window.view.segmentation_panel
+        if self.state.stage != "preparation" or self.window.task is not None:
+            return None
+        if not panel.preview_toggle.isChecked():
+            panel.feedback.setText("Preview hidden · the source images are unchanged.")
+            return None
+        acquisition = self.state.acquisition
+        all_slices = panel.region_scope.currentIndex() == 1
+        if self.rectangle_draft is not None:
+            drawing_axis, drawing_index, bounds = self.rectangle_draft
+            panel.feedback.setText("Preview · release the mouse to save this ROI. Esc to cancel.")
+            return rectangle_plane(
+                acquisition.shape, drawing_axis, drawing_index, bounds, all_slices, axis, index
+            )
+        if not panel.preview_active or panel.current_effect != "threshold":
+            panel.feedback.setText("Select Threshold or Rectangle to preview a new ROI.")
+            return None
+        lower, upper = panel.threshold_lower.value(), panel.threshold_upper.value()
+        if lower > upper:
+            panel.feedback.setText("Lower intensity must not exceed upper intensity.")
+            return None
+        target_axis = panel.plane_combo.currentData()
+        target_index = self.window.cursor_ijk[target_axis]
+        selection = [slice(None)] * 3
+        selection[axis] = index
+        plane = acquisition.observations[tuple(selection) + (observation,)]
+        mask = np.isfinite(plane) & (plane >= lower) & (plane <= upper)
+        if not all_slices:
+            plane_axes = [value for value in range(3) if value != axis]
+            if axis == target_axis:
+                if index != target_index:
+                    mask[:] = False
+            else:
+                coordinates = np.arange(mask.shape[plane_axes.index(target_axis)])
+                shape = [1, 1]
+                shape[plane_axes.index(target_axis)] = len(coordinates)
+                mask &= (coordinates == target_index).reshape(shape)
+        scope = "all slices" if all_slices else f"slice {target_index + 1}"
+        panel.feedback.setText(f"Live preview · plane {'IJK'[target_axis]} · {scope} · not saved")
+        return mask
 
     def rectangle(self, x0, y0, x1, y1, *, axis=2):
         acquisition = self.state.acquisition
         if acquisition is None or self.window.task is not None:
             return
+        self.rectangle_draft = None
+        self.window.view.segmentation_panel.preview_active = False
         mask = np.zeros(acquisition.shape, dtype=bool)
         x0, x1 = sorted((x0, x1))
         y0, y1 = sorted((y0, y1))
@@ -269,6 +373,13 @@ class ProjectActions:
             f"Rectangle ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
             method=f"rectangle axis {axis}, [{x0}, {y0}] to [{x1}, {y1}], "
             f"scope {'all slices' if all_slices else fixed}",
+            plane_axis=axis,
+            slice_index=None if all_slices else fixed,
+            observation_index=self.window.view.echo_combo.currentIndex(),
+            focus_ijk=tuple(
+                fixed if i == axis else ((x0 + x1) // 2 if i == remaining[0] else (y0 + y1) // 2)
+                for i in range(3)
+            ),
         )
         self.window.view.tool_buttons["cursor"].click()
         self.window.display_mask()
@@ -501,6 +612,7 @@ class ProjectActions:
             )
 
     def adopt(self, project, path=None):
+        self.window.cancel_segmentation_preview()
         self.window.workspace = Workspace(project=project)
         self.maximized = None
         self.window.view.layout_combo.setCurrentIndex(0)
