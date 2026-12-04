@@ -182,7 +182,7 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *args, **kwargs: (paths, ""))
 
     def review(dialog):
-        assert dialog.mode == "import" and not dialog.combine
+        assert dialog.mode == "import" and dialog.combine
         assert dialog.image_list.count() == 2
         dialog.combine_check.setChecked(combine)
         for index, rows in enumerate(dialog.drafts):

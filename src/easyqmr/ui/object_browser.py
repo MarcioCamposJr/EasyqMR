@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from easyqmr.application.project import ObjectKind
 
 OBSERVATION_ROLE = Qt.ItemDataRole.UserRole + 1
+IMPORT_GROUP_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
 def dataset_roots(project):
@@ -78,13 +79,17 @@ class ObjectBrowser(QTreeWidget):
         self._signature = None
 
     def object_ids(self):
-        return list(
-            dict.fromkeys(
-                item.data(0, Qt.ItemDataRole.UserRole)
-                for item in self.selectedItems()
-                if item.data(0, Qt.ItemDataRole.UserRole)
-            )
-        )
+        ids = []
+        for item in self.selectedItems():
+            object_id = item.data(0, Qt.ItemDataRole.UserRole)
+            if object_id:
+                ids.append(object_id)
+            elif item.data(0, IMPORT_GROUP_ROLE):
+                ids.extend(
+                    item.child(i).data(0, Qt.ItemDataRole.UserRole)
+                    for i in range(item.childCount())
+                )
+        return list(dict.fromkeys(key for key in ids if key))
 
     def select_object(self, object_id, *, observation=None):
         iterator = QTreeWidgetItemIterator(self)
@@ -108,7 +113,15 @@ class ObjectBrowser(QTreeWidget):
             stage,
             side,
             tuple(
-                (node.id, node.revision, node.name, states[node.id])
+                (
+                    node.id,
+                    node.revision,
+                    node.name,
+                    states[node.id],
+                    str(node.payload.metadata.get("ImportGroup"))
+                    if node.kind == ObjectKind.DATASET
+                    else "",
+                )
                 for node in project.objects.values()
             ),
         )
@@ -120,12 +133,18 @@ class ObjectBrowser(QTreeWidget):
         self.setIconSize(QSize(72, 72) if large_previews else QSize(16, 16))
         self.setColumnWidth(0, 260 if large_previews else 210 if side == "inputs" else 175)
         selected = {
-            (item.data(0, Qt.ItemDataRole.UserRole), item.data(0, OBSERVATION_ROLE))
+            (
+                item.data(0, Qt.ItemDataRole.UserRole) or item.data(0, IMPORT_GROUP_ROLE),
+                item.data(0, OBSERVATION_ROLE),
+            )
             for item in self.selectedItems()
         }
         current = self.currentItem()
         current_key = (
-            (current.data(0, Qt.ItemDataRole.UserRole), current.data(0, OBSERVATION_ROLE))
+            (
+                current.data(0, Qt.ItemDataRole.UserRole) or current.data(0, IMPORT_GROUP_ROLE),
+                current.data(0, OBSERVATION_ROLE),
+            )
             if current
             else None
         )
@@ -198,8 +217,29 @@ class ObjectBrowser(QTreeWidget):
                         child.setSelected((node.id, observation) in selected)
             if individual:
                 group = QTreeWidgetItem(self, ["Individual images"])
+                batches = {}
                 for node in individual:
-                    add_node(group, node)
+                    batch = node.payload.metadata.get("ImportGroup")
+                    parent = group
+                    if isinstance(batch, dict) and batch.get("id") and batch.get("name"):
+                        if batch["id"] not in batches:
+                            folder = QTreeWidgetItem(group, [batch["name"]])
+                            folder.setData(0, IMPORT_GROUP_ROLE, batch["id"])
+                            folder.setToolTip(
+                                0,
+                                "Separate import group. Select this group and "
+                                "use Create image set to share an ROI across its images.",
+                            )
+                            if (batch["id"], None) == current_key:
+                                self.setCurrentItem(
+                                    folder, 0, QItemSelectionModel.SelectionFlag.NoUpdate
+                                )
+                            folder.setSelected((batch["id"], None) in selected)
+                            batches[batch["id"]] = folder
+                        parent = batches[batch["id"]]
+                    add_node(parent, node)
+                for folder in batches.values():
+                    folder.setText(1, f"{folder.childCount()} images")
 
         if side == "outputs" and stage == "quantification":
             for run in project.items(ObjectKind.FIT):

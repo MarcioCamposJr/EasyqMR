@@ -171,7 +171,9 @@ def test_individual_imports_remain_independent_inputs(desktop_window, series):
     window.project_actions.adopt(project)
     browser = window.view.input_browser
     assert browser.topLevelItem(0).text(0) == "Individual images"
-    assert browser.topLevelItem(0).childCount() == 2
+    batch = browser.topLevelItem(0).child(0)
+    assert batch.childCount() == 2
     window.project_actions.rectangle(0, 0, 1, 1)
-    select_item(browser, browser.topLevelItem(0).child(1))
+    batch = browser.topLevelItem(0).child(0)
+    select_item(browser, batch.child(1))
     assert window.workspace.mask_id is None

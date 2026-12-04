@@ -14,7 +14,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
-from easyqmr.application.acquisitions import combine_datasets, import_acquisitions, parameter_rows
+from easyqmr.application.acquisitions import (
+    combine_datasets,
+    import_acquisitions,
+    organize_datasets,
+    parameter_rows,
+    suggest_group_name,
+)
 from easyqmr.application.project import ObjectKind, ParametricMap, Project
 from easyqmr.application.regional import analyze_regions
 from easyqmr.application.segmentation import MaskEditor, rectangle_plane, threshold_mask
@@ -23,7 +29,7 @@ from easyqmr.core.acquisition import readonly
 from easyqmr.io.acquisition import load_acquisition
 from easyqmr.io.project import load_project, save_project
 from easyqmr.ui.acquisition_editor import AcquisitionEditor
-from easyqmr.ui.object_browser import OBSERVATION_ROLE, dataset_roots
+from easyqmr.ui.object_browser import IMPORT_GROUP_ROLE, OBSERVATION_ROLE, dataset_roots
 
 
 class ProjectActions:
@@ -227,6 +233,19 @@ class ProjectActions:
             return
         item = browser.itemAt(position)
         object_id = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if item and item.data(0, IMPORT_GROUP_ROLE):
+            menu = QMenu(browser)
+            create = menu.addAction("Create image set…")
+            create.setEnabled(item.childCount() >= 2)
+            rename_group = menu.addAction("Rename group…")
+            action = menu.exec(browser.viewport().mapToGlobal(position))
+            if action in (create, rename_group):
+                browser.setCurrentItem(item)
+                if action == create:
+                    self.combine_selected()
+                else:
+                    self.organize_selected(name=item.text(0))
+            return
         if not object_id:
             return
         if item.data(0, OBSERVATION_ROLE) is not None:
@@ -237,12 +256,24 @@ class ProjectActions:
         duplicate = menu.addAction("Duplicate")
         remove = menu.addAction("Remove")
         combine = None
+        organize = None
         if node.kind == ObjectKind.DATASET:
             menu.addSeparator()
-            combine = menu.addAction("Combine selected datasets…")
+            combine = menu.addAction("Create image set from selection…")
             combine.setEnabled(len(self.selected_dataset_ids()) >= 2)
+            organize = menu.addAction("Organize selected images…")
+            organize.setEnabled(
+                all(
+                    self.state.project.get(key).payload.observation_count == 1
+                    and "SourceDatasets" not in self.state.project.get(key).payload.metadata
+                    for key in self.selected_dataset_ids()
+                )
+            )
         action = menu.exec(browser.viewport().mapToGlobal(position))
         try:
+            if organize is not None and action == organize:
+                self.organize_selected()
+                return
             if combine is not None and action == combine:
                 self.combine_selected()
                 return
@@ -447,6 +478,23 @@ class ProjectActions:
             for key in self.window.view.input_browser.object_ids()
             if self.state.project.get(key).kind == ObjectKind.DATASET
         ]
+
+    def organize_selected(self, *, name=None):
+        if self.window.task is not None:
+            return
+        ids = self.selected_dataset_ids()
+        if not ids:
+            return
+        labels = [self.state.project.get(key).name for key in ids]
+        value, accepted = QInputDialog.getText(
+            self.window, "Organize images", "Group name:", text=name or suggest_group_name(labels)
+        )
+        if accepted:
+            try:
+                organize_datasets(self.state.project, ids, value)
+                self.refresh(changed=True)
+            except ValueError as error:
+                self.window._show_error(str(error))
 
     def _datasets_ready(self, nodes):
         node = nodes[-1] if isinstance(nodes, list) else nodes
@@ -691,6 +739,11 @@ class ProjectActions:
 
     def adopt(self, project, path=None):
         self.window.cancel_segmentation_preview()
+        for browser in (self.window.view.input_browser, self.window.view.output_browser):
+            browser.blockSignals(True)
+            browser.clearSelection()
+            browser.setCurrentItem(None)
+            browser.blockSignals(False)
         self.window.workspace = Workspace(project=project)
         self.maximized = None
         self.window.view.layout_combo.setCurrentIndex(0)

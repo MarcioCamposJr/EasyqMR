@@ -23,7 +23,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from easyqmr.application.acquisitions import edit_parameters, parameter_rows, validate_combination
+from easyqmr.application.acquisitions import (
+    edit_parameters,
+    parameter_rows,
+    suggest_group_name,
+    validate_combination,
+)
 from easyqmr.application.project import ObjectKind
 from easyqmr.core.acquisition import PARAMETERS
 from easyqmr.ui.object_browser import thumbnail
@@ -68,14 +73,22 @@ class AcquisitionEditor(QDialog):
         self.combine_check = QCheckBox(
             "Import as one image set · ROIs are shared across all images"
         )
-        self.combine_check.setChecked(mode == "combine")
+        compatible_batch = False
+        if mode == "import" and len(acquisitions) > 1:
+            try:
+                validate_combination(acquisitions)
+                compatible_batch = True
+            except ValueError:
+                pass
+        self.combine_check.setChecked(mode == "combine" or compatible_batch)
         self.combine_check.setVisible(mode == "import")
         layout.addWidget(self.combine_check)
         self.name_row = QWidget()
         name_layout = QFormLayout(self.name_row)
         name_layout.setContentsMargins(0, 0, 0, 0)
-        self.name_edit = QLineEdit("Combined acquisition")
+        self.name_edit = QLineEdit(suggest_group_name(labels))
         name_layout.addRow("Image set name", self.name_edit)
+        self.name_label = name_layout.labelForField(self.name_edit)
         layout.addWidget(self.name_row)
         self.combine_check.toggled.connect(self._update_mode)
 
@@ -204,7 +217,8 @@ class AcquisitionEditor(QDialog):
         ]
 
     def _update_mode(self):
-        self.name_row.setVisible(self.combine)
+        self.name_row.setVisible(self.mode != "edit")
+        self.name_label.setText("Image set name" if self.combine else "Import group name")
         if hasattr(self, "up_button"):
             self.up_button.setEnabled(self.combine)
             self.down_button.setEnabled(self.combine)
@@ -272,8 +286,8 @@ class AcquisitionEditor(QDialog):
             ]
             if self.combine:
                 validate_combination(updated)
-                if not self.name_edit.text().strip():
-                    raise ValueError("Enter a name for the combined dataset.")
+            if self.mode != "edit" and not self.name_edit.text().strip():
+                raise ValueError("Enter a name for the image group.")
             self.edited_acquisitions = updated
         except ValueError as error:
             self.error_label.setText(str(error))

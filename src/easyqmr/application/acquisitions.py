@@ -1,11 +1,52 @@
 """Review acquisition parameters and combine observations without resampling."""
 
+import re
 from dataclasses import replace
+from os.path import commonprefix
+from uuid import uuid4
 
 import numpy as np
 
 from easyqmr.application.project import ObjectKind
 from easyqmr.core.acquisition import Acquisition, same_geometry
+
+
+def suggest_group_name(labels):
+    names = [
+        label[:-7] if label.lower().endswith(".nii.gz") else label.removesuffix(".nii")
+        for label in labels
+    ]
+    if len(names) == 1:
+        return names[0] or "Image group"
+    prefix = commonprefix(names)
+    prefix = re.sub(r"[_. -]\d*$", "", prefix).rstrip("_. -")
+    return prefix or "Image group"
+
+
+def organize_datasets(project, dataset_ids, name):
+    """Change presentation grouping without invalidating scientific revisions."""
+    if not dataset_ids or not name.strip():
+        raise ValueError("Select images and enter a group name.")
+    nodes = [project.get(key, ObjectKind.DATASET) for key in dict.fromkeys(dataset_ids)]
+    if any(
+        node.payload.observation_count != 1 or "SourceDatasets" in node.payload.metadata
+        for node in nodes
+    ):
+        raise ValueError(
+            "Select individual images to organize. Image sets already have their own group."
+        )
+    group = {"id": uuid4().hex, "name": name.strip()}
+    updated = [
+        replace(
+            node,
+            payload=replace(node.payload, metadata={**node.payload.metadata, "ImportGroup": group}),
+        )
+        for node in nodes
+    ]
+    for node in updated:
+        project.objects[node.id] = node
+        project.versions[node.id, node.revision] = node
+    return group["id"]
 
 
 def parameter_rows(acquisition):
@@ -123,8 +164,15 @@ def import_acquisitions(
     if combine and not name.strip():
         raise ValueError("The combined dataset needs a name.")
     combined = combine_acquisitions(acquisitions, labels, order) if combine else None
+    group = {
+        "id": uuid4().hex,
+        "name": name.strip()
+        if name.strip() and name != "Combined acquisition"
+        else suggest_group_name(labels),
+    }
     originals = [
-        project.add_dataset(item, label) for item, label in zip(acquisitions, labels, strict=True)
+        project.add_dataset(replace(item, metadata={**item.metadata, "ImportGroup": group}), label)
+        for item, label in zip(acquisitions, labels, strict=True)
     ]
     if combined is None:
         return originals
@@ -132,6 +180,7 @@ def import_acquisitions(
         combined,
         metadata={
             **combined.metadata,
+            "ImportGroup": group,
             "SourceDatasets": [{"id": node.id, "revision": node.revision} for node in originals],
         },
     )

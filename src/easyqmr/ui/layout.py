@@ -220,7 +220,7 @@ class WorkspaceView(QWidget):
         self.protocol_button = QPushButton("Acquisition parameters…")
         self.protocol_button.clicked.connect(lambda: controller.project_actions.edit_protocol())
         data_layout.addWidget(self.protocol_button)
-        self.combine_button = QPushButton("Combine selected datasets…")
+        self.combine_button = QPushButton("Create image set…")
         self.combine_button.setToolTip("Select two or more datasets in Inputs with Ctrl or Shift")
         self.combine_button.clicked.connect(lambda: controller.project_actions.combine_selected())
         data_layout.addWidget(self.combine_button)

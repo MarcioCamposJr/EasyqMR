@@ -5,7 +5,7 @@ from pathlib import Path
 
 import nibabel as nib
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -424,6 +424,8 @@ class MainWindow(QMainWindow):
         self._update_controls()
         self.render()
         self.project_actions.refresh()
+        # Fit after Qt has laid out the newly loaded image canvases.
+        QTimer.singleShot(0, self.reset_views)
         self.statusBar().showMessage(
             "Acquisition selected. Original data are preserved; "
             "derived objects remain in the project."
