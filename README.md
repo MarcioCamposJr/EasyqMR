@@ -1,43 +1,115 @@
 # EasyqMR
 
-![Version](https://img.shields.io/badge/Version-0.1-blue.svg)
-![License](https://img.shields.io/badge/License-MIT-green.svg)
+Estação desktop de ressonância magnética quantitativa do **Inbrain Lab**.
+A proposta original é tornar a análise de RM e a geração de mapas paramétricos
+mais acessíveis, incluindo visualização, regiões de interesse e inspeção do sinal.
 
-**Open-source computational tool for formulating parametric maps in quantitative magnetic resonance imaging (MRI) techniques.**
+A versão em desenvolvimento concentra esse fluxo em **T2 monoexponencial**,
+com uma base científica independente da interface e parâmetros rastreáveis.
+**Uso em pesquisa: ainda não validado para diagnóstico ou decisões clínicas.**
 
-EasyqMR is an open-source software developed by Inbrain Lab, designed to simplify the analysis of MRI data and the generation of parametric maps. With EasyqMR, you can perform various tasks, including:
+## Instalar e abrir
 
-- **Two-dimensional visualization of primary images**
-  - Easily visualize and explore your MRI data in 2D.
+Python 3.11 ou superior. Na raiz do repositório:
 
-- **Brain extraction**
-  - Automatically extract the brain region from MRI images for more focused analysis.
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -e ".[desktop,dev]"
+.venv\Scripts\easyqmr
+```
 
-- **Coregistration of images**
-  - Precisely align different MRI scans to enable comparative analysis.
+No Linux/macOS, use `.venv/bin/python` e `.venv/bin/easyqmr`.
+Também é possível abrir com `python -m easyqmr` no ambiente instalado.
+O extra `desktop` instala Qt 6 (PySide6 Essentials) e Matplotlib; o núcleo e a
+CLI não dependem de Qt, OpenCV, DIPY ou SimpleITK.
 
-- **Generation of T2 parametric map**
-  - Quickly generate T2 parametric maps from your MRI data.
+## Fluxo desktop
 
-- **Two-dimensional visualization of parametric maps**
-  - Visualize parametric maps in 2D for detailed analysis and interpretation.
+1. Use **Explorar demonstração** para testar dados inteiramente sintéticos,
+   ou abra uma aquisição NIfTI/DICOM.
+2. Confira a geometria, os tempos de eco e o protocolo de aquisição. Confirme
+   que a aquisição é spin-echo multi-eco apropriada para o modelo T2.
+3. Defina limites de ajuste e, se necessário, importe uma máscara NIfTI binária
+   com a mesma matriz e affine. O contorno é mostrado sobre a imagem de origem.
+4. Gere os mapas. A análise roda em segundo plano e pode ser cancelada.
+5. Explore os planos, os ecos, T2, R², RMSE e status. Clique em um voxel para
+   conferir os pontos observados e a curva ajustada.
+6. Revise o controle de qualidade e exporte. Cada exportação cria uma pasta
+   nova com mapas e relatório; resultados existentes não são sobrescritos.
 
-## Getting Started
+Mudar parâmetros, máscara ou aquisição invalida os resultados anteriores.
+A visualização usa os planos da aquisição, sem reorientação anatômica automática.
 
-Follow these steps to get started with EasyqMR:
+## Formatos aceitos
 
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/MarcioCamposJr/EasyqMR.git
-   cd EasyqMR
-   ```
+| Entrada | Contrato |
+| --- | --- |
+| NIfTI `.nii` / `.nii.gz` | Volume **4D `(x,y,z,eco)`**, unidades espaciais `mm`, qform ou sform definido. TE explícito em **ms**, na ordem dos volumes. |
+| JSON adjacente opcional | Para `exame.nii.gz`, usar `exame.json` com `{"EchoTime": [0.010, 0.030, 0.060]}`. O vetor usa **segundos** e corresponde ao último eixo do NIfTI. Este contrato não implementa um leitor BIDS completo. |
+| DICOM | Uma série MR clássica de magnitude, com imagens de um frame, matriz/posição/orientação consistentes e o mesmo conjunto completo de ecos em todos os planos. TE vem de `EchoTime`, em **ms**. |
+| Máscara | NIfTI 3D com valores 0/1, matriz e affine iguais à aquisição. Sem reamostragem implícita. |
 
-2. Install the required dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+São necessários pelo menos **três ecos distintos**, finitos e positivos. Não há
+inferência de TE pela imagem, nem classificação automática de T2/T2* pela aparência.
+DICOM Enhanced, mosaicos, mistura de séries, ecos repetidos e espaçamento irregular
+são rejeitados. Codecs para DICOM comprimido não estão incluídos nesta etapa.
 
-3. Run EasyqMR by executing the following command:
-```bash
-   python easyqmr.py
-   ```
+## Processamento em lote
+
+```powershell
+easyqmr-map exame.nii.gz results/analise-001 --echo-times-ms 10 30 60 90 120
+easyqmr-map exame.nii.gz results/analise-002 --mask roi.nii.gz --max-t2-ms 3000
+easyqmr-map data/serie-dicom results/analise-003
+```
+
+O destino deve ser um diretório novo. `--help` apresenta os parâmetros.
+TE e T2 são sempre em milissegundos no núcleo. A CLI usa o mesmo cálculo e os mesmos
+adaptadores da interface; conferir o protocolo é responsabilidade do operador.
+
+## Modelo e resultados
+
+O ajuste minimiza os resíduos do sinal original para `S(TE) = S0 × exp(-TE/T2)`,
+com limites positivos e explícitos de T2. Não normalizamos cada eco separadamente.
+Os limites padrão (0,1 a 5000 ms) são parâmetros computacionais, não intervalos
+de normalidade de tecido. Não há offset, correção do piso de ruído, movimento,
+ecos estimulados ou avaliação de adequação do protocolo de aquisição.
+
+Cada exportação contém `t2_ms.nii.gz`, `s0.nii.gz`, `r2.nii.gz`, `rmse.nii.gz`,
+`status.nii.gz` e `report.json`. Os mapas preservam a affine RAS em mm da entrada;
+na importação DICOM, a geometria LPS é convertida explicitamente para RAS.
+O relatório registra versões, parâmetros, ecos, resumo de qualidade e hashes.
+Nomes de pacientes e caminhos de origem não são copiados para a exportação.
+Isso não constitui uma ferramenta geral de anonimização dos arquivos originais.
+
+| Status | Significado |
+| --- | --- |
+| 0 | Fora da região ou abaixo do limiar |
+| 1 | Ajuste convergiu dentro dos limites |
+| 2 | Sinal não finito ou não positivo em algum eco |
+| 3 | Sinal constante ou sem decaimento log-linear |
+| 4 | Ajuste falhou |
+| 5 | Ajuste atingiu um limite de T2 |
+
+Valores inválidos/excluídos são **NaN**, acompanhados pelo status; não são
+substituídos por valores T2 aparentemente válidos. R² é `1 − SSE/SST`, pode ser
+negativo e descreve o ajuste. R² alto não demonstra exatidão nem validação clínica.
+
+## Desenvolvimento
+
+```powershell
+python -m pytest
+ruff check src/easyqmr tests
+ruff format --check src/easyqmr tests
+python -m build
+```
+
+Os testes geram sinais e arquivos sintéticos; não requerem dados de pacientes.
+Os testes desktop são executados quando o extra `desktop` está instalado.
+Em servidores sem tela, use `QT_QPA_PLATFORM=offscreen`.
+
+O código original está preservado em [archive/prototype](archive/prototype/README.md),
+fora do pacote instalado. Consulte também a [arquitetura](docs/architecture.md)
+e o [plano de evolução](docs/roadmap.md).
+
+Referências do modelo: [qMRLab mono_t2](https://qmrlab.readthedocs.io/en/master/mono_t2_batch.html)
+e [ajuste com limites no SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html).
