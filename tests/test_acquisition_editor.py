@@ -73,6 +73,47 @@ def test_editor_rejects_invalid_values_and_geometry_until_corrected(qt_app, seri
     dialog.close()
 
 
+@pytest.mark.parametrize("mode", ["import", "combine"])
+def test_incompatible_geometry_is_visible_before_accepting_and_separate_import_still_works(
+    qt_app, series, mode
+):
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+    from easyqmr.application.acquisitions import import_acquisitions
+    from easyqmr.application.project import Project
+    from easyqmr.ui.acquisition_editor import AcquisitionEditor
+
+    first = Acquisition.from_echo_series(series)
+    moved = first.affine.copy()
+    moved[2, 3] += 20
+    second = replace(first, affine=moved)
+    dialog = AcquisitionEditor([first, second], ["First", "Moved"], mode=mode)
+    assert not dialog.compatibility_label.isHidden()
+    assert "First" in dialog.compatibility_label.text()
+    assert "Moved" in dialog.compatibility_label.text()
+    assert "up to 20 mm" in dialog.compatibility_label.text()
+    assert "spacing" in dialog.image_info.text()
+    assert not dialog.combine_check.isEnabled()
+    save = dialog.buttons.button(QDialogButtonBox.StandardButton.Save)
+    assert save.isEnabled() == (mode == "import")
+    if mode == "import":
+        assert not dialog.combine
+        dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        project = Project()
+        nodes = import_acquisitions(
+            project, dialog.edited_acquisitions, dialog.labels, combine=dialog.combine
+        )
+        assert len(nodes) == 2
+        np.testing.assert_array_equal(nodes[1].payload.affine, moved)
+        assert nodes[0].payload.metadata["ImportGroup"] == nodes[1].payload.metadata["ImportGroup"]
+    else:
+        dialog.accept()
+        assert dialog.edited_acquisitions is None
+        assert "geometry" in dialog.error_label.text()
+    dialog.close()
+
+
 def test_image_order_can_be_changed_without_reassigning_its_parameters(qt_app, series):
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 

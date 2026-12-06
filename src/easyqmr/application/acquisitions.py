@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from itertools import product
 from os.path import commonprefix
 from uuid import uuid4
 
@@ -101,24 +102,52 @@ def edit_parameters(acquisition, rows):
     )
 
 
-def validate_combination(acquisitions):
+def geometry_summary(acquisition):
+    shape = " × ".join(str(size) for size in acquisition.shape)
+    spacing = " × ".join(
+        f"{value:.6g}" for value in np.linalg.norm(acquisition.affine[:3, :3], axis=0)
+    )
+    origin = ", ".join(f"{value:.6g}" for value in acquisition.affine[:3, 3])
+    return f"{shape} voxels; spacing {spacing} mm; RAS origin ({origin}) mm"
+
+
+def validate_combination(acquisitions, labels=None):
     if not acquisitions:
         raise ValueError("Select images to combine.")
+    if labels is None:
+        labels = [
+            item.sources[0].name if item.sources else f"Dataset {i + 1}"
+            for i, item in enumerate(acquisitions)
+        ]
+    if len(labels) != len(acquisitions):
+        raise ValueError("Every dataset needs a label.")
     first = acquisitions[0]
     for key in ("StudyInstanceUID", "FrameOfReferenceUID"):
         values = {item.metadata[key] for item in acquisitions if item.metadata.get(key)}
         if len(values) > 1:
             raise ValueError(f"DICOM images with different {key} values cannot be combined.")
-    for acquisition in acquisitions[1:]:
+    for index, acquisition in enumerate(acquisitions[1:], start=1):
         if not same_geometry(first.shape, first.affine, acquisition.shape, acquisition.affine):
+            displacement = ""
+            if first.shape == acquisition.shape:
+                corners = np.array(list(product(*[(0, size - 1) for size in first.shape])))
+                delta = first.affine - acquisition.affine
+                distances = np.linalg.norm(corners @ delta[:3, :3].T + delta[:3, 3], axis=1)
+                displacement = f"\nGrid corner displacement: up to {distances.max():.6g} mm."
             raise ValueError(
-                "Images must have the same spatial shape and RAS geometry to combine. "
-                "Register images with different geometry before combining them."
+                "Images use different spatial geometry and cannot share a voxel-wise ROI.\n"
+                f"Reference '{labels[0]}': {geometry_summary(first)}.\n"
+                f"Image '{labels[index]}': {geometry_summary(acquisition)}."
+                f"{displacement}\n"
+                "Import them separately to keep them in one organizational group. "
+                "To create one image set, use images on the same spatial grid; "
+                "otherwise review registration and resampling first. "
+                "No alignment or resampling is performed automatically."
             )
 
 
 def combine_acquisitions(acquisitions, labels=None, order=None):
-    validate_combination(acquisitions)
+    validate_combination(acquisitions, labels)
     labels = labels or [f"Dataset {i + 1}" for i in range(len(acquisitions))]
     natural = [(i, j) for i, item in enumerate(acquisitions) for j in range(item.observation_count)]
     order = list(natural if order is None else order)

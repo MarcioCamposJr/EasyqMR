@@ -9,6 +9,7 @@ from easyqmr.application.acquisitions import (
     edit_parameters,
     import_acquisitions,
     parameter_rows,
+    validate_combination,
 )
 from easyqmr.application.fitting import fit_acquisition
 from easyqmr.application.project import ObjectKind, Project
@@ -83,6 +84,50 @@ def test_geometry_mismatch_rejects_the_whole_batch_without_publishing_partial_in
         import_acquisitions(project, echoes, ["A", "B"], combine=True)
     assert project.items(ObjectKind.DATASET) == []
     assert len(import_acquisitions(project, echoes, ["A", "B"])) == 2
+
+
+@pytest.mark.parametrize("difference", ["shape", "spacing", "translation", "orientation"])
+def test_geometry_errors_identify_inputs_and_explain_why_a_shared_roi_is_unsafe(difference):
+    reference = Acquisition(np.zeros((4, 5, 6)), np.diag([0.8, 0.8, 2.2, 1]))
+    affine = reference.affine.copy()
+    data = reference.data
+    if difference == "shape":
+        data = data[:, :, :3]
+    elif difference == "spacing":
+        affine[2, 2] = 1.17
+    elif difference == "translation":
+        affine[0, 3] = 12
+    else:
+        angle = np.deg2rad(5)
+        rotation = np.array(
+            [[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]]
+        )
+        affine[:3, :3] = rotation @ affine[:3, :3]
+    other = Acquisition(data, affine)
+    with pytest.raises(ValueError) as raised:
+        validate_combination([reference, other], ["Reference.nii.gz", "Other.nii.gz"])
+    message = str(raised.value)
+    assert "Reference.nii.gz" in message and "Other.nii.gz" in message
+    assert "4 × 5 × 6" in message and "spacing 0.8 × 0.8 × 2.2 mm" in message
+    assert "Import them separately" in message and "registration and resampling" in message
+    if difference == "shape":
+        assert "4 × 5 × 3" in message
+        assert "Grid corner displacement" not in message
+    elif difference == "translation":
+        assert "RAS origin (12, 0, 0) mm" in message
+        assert "up to 12 mm" in message
+    else:
+        assert "Grid corner displacement" in message
+
+
+def test_geometry_error_uses_source_names_when_labels_are_unavailable(series, tmp_path):
+    first, second = individual_echoes(series)[:2]
+    moved = second.affine.copy()
+    moved[2, 3] += 2
+    first = replace(first, sources=(tmp_path / "first.nii.gz",))
+    second = replace(second, affine=moved, sources=(tmp_path / "second.nii.gz",))
+    with pytest.raises(ValueError, match="second.nii.gz"):
+        combine_acquisitions([first, second])
 
 
 @pytest.mark.parametrize("value", ["not a number", "NaN", "inf", -1])

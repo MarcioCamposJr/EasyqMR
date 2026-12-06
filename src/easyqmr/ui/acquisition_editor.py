@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from easyqmr.application.acquisitions import (
     edit_parameters,
+    geometry_summary,
     parameter_rows,
     suggest_group_name,
     validate_combination,
@@ -73,16 +74,23 @@ class AcquisitionEditor(QDialog):
         self.combine_check = QCheckBox(
             "Import as one image set · ROIs are shared across all images"
         )
-        compatible_batch = False
-        if mode == "import" and len(acquisitions) > 1:
+        self._combination_error = ""
+        if mode != "edit" and len(acquisitions) > 1:
             try:
-                validate_combination(acquisitions)
-                compatible_batch = True
-            except ValueError:
-                pass
+                validate_combination(acquisitions, labels)
+            except ValueError as error:
+                self._combination_error = str(error)
+        compatible_batch = len(acquisitions) > 1 and not self._combination_error
         self.combine_check.setChecked(mode == "combine" or compatible_batch)
         self.combine_check.setVisible(mode == "import")
+        self.combine_check.setEnabled(not self._combination_error)
+        self.combine_check.setToolTip(self._combination_error)
         layout.addWidget(self.combine_check)
+        self.compatibility_label = QLabel(self._combination_error)
+        self.compatibility_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.compatibility_label.setWordWrap(True)
+        self.compatibility_label.setVisible(bool(self._combination_error))
+        layout.addWidget(self.compatibility_label)
         self.name_row = QWidget()
         name_layout = QFormLayout(self.name_row)
         name_layout.setContentsMargins(0, 0, 0, 0)
@@ -220,8 +228,11 @@ class AcquisitionEditor(QDialog):
         self.name_row.setVisible(self.mode != "edit")
         self.name_label.setText("Image set name" if self.combine else "Import group name")
         if hasattr(self, "up_button"):
-            self.up_button.setEnabled(self.combine)
-            self.down_button.setEnabled(self.combine)
+            self.up_button.setEnabled(self.combine and not self._combination_error)
+            self.down_button.setEnabled(self.combine and not self._combination_error)
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(
+            not (self.combine and self._combination_error)
+        )
 
     def _select_image(self, item, previous=None):
         if item is None:
@@ -230,10 +241,7 @@ class AcquisitionEditor(QDialog):
         self._current = (dataset, observation)
         acquisition = self.acquisitions[dataset]
         self.image_title.setText(f"{self.labels[dataset]} · image {observation + 1}")
-        self.image_info.setText(
-            f"{acquisition.source_format} · "
-            f"{' × '.join(str(value) for value in acquisition.shape)} voxels"
-        )
+        self.image_info.setText(f"{acquisition.source_format} · {geometry_summary(acquisition)}")
         row = self.drafts[dataset][observation]
         for key, field in self.fields.items():
             value = row.get(key, "")
@@ -285,7 +293,7 @@ class AcquisitionEditor(QDialog):
                 for item, rows in zip(self.acquisitions, self.drafts, strict=True)
             ]
             if self.combine:
-                validate_combination(updated)
+                validate_combination(updated, self.labels)
             if self.mode != "edit" and not self.name_edit.text().strip():
                 raise ValueError("Enter a name for the image group.")
             self.edited_acquisitions = updated
