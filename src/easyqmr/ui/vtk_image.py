@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QStackedLayout,
     QVBoxLayout,
     QWidget,
@@ -120,6 +121,7 @@ class ImageViewer(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.title = QLabel(title)
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.title.setObjectName("viewportTitle")
         header = QHBoxLayout()
         header.setContentsMargins(4, 2, 4, 2)
@@ -222,9 +224,11 @@ class ImageViewer(QFrame):
         cmap="gray",
         limits=None,
         colorbar=None,
+        units="Intensity",
         selected=None,
         statuses=False,
         mask=None,
+        mask_color=ACCENT,
         preview=None,
     ):
         image = np.asarray(image)
@@ -234,7 +238,7 @@ class ImageViewer(QFrame):
             self._source, self._key = image, key
             self.mapper.SetInputData(image_data(image))
         self._default_limits = (-0.5, 5.5) if statuses else limits or (0, 1)
-        lut_key = (cmap, statuses, colorbar)
+        lut_key = (cmap, statuses, colorbar, units)
         if self._lut_key != lut_key:
             self._lut_key = lut_key
             self.lut = lookup_table(cmap, self._default_limits, statuses=statuses)
@@ -243,7 +247,8 @@ class ImageViewer(QFrame):
         self._affine = np.asarray(affine, dtype=float).copy()
         self.actor.SetUserMatrix(matrix4x4(affine))
         self.title.setText(title)
-        self._units = colorbar or "Intensity"
+        self.title.setToolTip(title)
+        self._units = colorbar or units
         self._statuses = statuses
         self.scalar_bar.SetLookupTable(self.lut)
         self.scalar_bar.SetVisibility(colorbar is not None)
@@ -259,7 +264,7 @@ class ImageViewer(QFrame):
             camera = self.renderer.GetActiveCamera()
             camera.SetPosition(np.array(camera.GetPosition()) + delta)
             camera.SetFocalPoint(np.array(camera.GetFocalPoint()) + delta)
-        self._draw_mask(mask)
+        self._draw_mask(mask, mask_color)
         self._draw_preview(preview)
         self._draw_crosshair(selected)
         self._update_scale_label()
@@ -413,9 +418,9 @@ class ImageViewer(QFrame):
             return int(x), int(y)
         return None
 
-    def _draw_mask(self, mask):
+    def _draw_mask(self, mask, color=ACCENT):
         self._mask_actor, self._mask_fill = self._draw_overlay(
-            mask, (self._mask_actor, self._mask_fill), ACCENT, 0.16
+            mask, (self._mask_actor, self._mask_fill), color, 0.16
         )
 
     def _draw_preview(self, mask):

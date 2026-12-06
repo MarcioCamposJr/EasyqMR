@@ -49,6 +49,7 @@ class AcquisitionEditor(QDialog):
         self.mode = mode
         self.drafts = [parameter_rows(item) for item in acquisitions]
         self.edited_acquisitions = None
+        self.prepare_after_import = False
         self._current = None
         self.setWindowTitle(
             {
@@ -209,6 +210,14 @@ class AcquisitionEditor(QDialog):
         )
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
+        self.prepare_button = self.buttons.addButton(
+            "Import and prepare…", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.prepare_button.setVisible(mode == "import" and len(acquisitions) > 1)
+        self.prepare_button.setToolTip(
+            "Import the images separately and open Alignment to prepare a shared image set"
+        )
+        self.prepare_button.clicked.connect(self.import_and_prepare)
         layout.addWidget(self.buttons)
         self._update_mode()
         self.image_list.setCurrentRow(0)
@@ -216,6 +225,13 @@ class AcquisitionEditor(QDialog):
     @property
     def combine(self):
         return self.mode == "combine" or (self.mode == "import" and self.combine_check.isChecked())
+
+    def import_and_prepare(self):
+        self.combine_check.setChecked(False)
+        self.prepare_after_import = True
+        self.accept()
+        if self.result() != QDialog.DialogCode.Accepted:
+            self.prepare_after_import = False
 
     @property
     def observation_order(self):

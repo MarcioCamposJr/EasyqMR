@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from easyqmr.core.models import MODELS
 from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.object_browser import ObjectBrowser
+from easyqmr.ui.processing_panel import ProcessingPanel
 from easyqmr.ui.segmentation_panel import SegmentationPanel
 from easyqmr.ui.vtk_chart import DecayViewer, DistributionViewer
 from easyqmr.ui.vtk_image import ImageViewer
@@ -389,14 +390,19 @@ class WorkspaceView(QWidget):
         statistics_layout.addWidget(self.statistics_table)
         tabs.addTab(self.statistics_page, "ROI statistics")
         self.segmentation_panel = SegmentationPanel(controller)
+        self.processing_panel = ProcessingPanel(controller)
+        self.preparation_tabs = QTabWidget()
+        self.preparation_tabs.addTab(self.processing_panel, "Processing")
+        self.preparation_tabs.addTab(self.segmentation_panel, "Segmentation")
+        self.preparation_tabs.currentChanged.connect(controller.cancel_segmentation_preview)
         self.inspection_stack = QStackedWidget()
-        self.inspection_stack.addWidget(self.segmentation_panel)
+        self.inspection_stack.addWidget(self.preparation_tabs)
         self.inspection_stack.addWidget(tabs)
         self.inspection_dock.setWidget(self.inspection_stack)
         controller.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.inspection_dock)
         controller.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         controller.resizeDocks([self.acquisition_dock], [285], Qt.Orientation.Horizontal)
-        controller.resizeDocks([self.inspection_dock], [250], Qt.Orientation.Vertical)
+        controller.resizeDocks([self.inspection_dock], [310], Qt.Orientation.Vertical)
 
     def _build_output_dock(self, controller):
         self.output_dock = QDockWidget("Outputs · Segmentations", controller)

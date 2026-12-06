@@ -161,7 +161,7 @@ class ObjectBrowser(QTreeWidget):
             item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
             item.setData(0, Qt.ItemDataRole.UserRole, node.id)
             item.setIcon(0, thumbnail(node, 72 if large_previews else 36))
-            if large_previews and node.kind == ObjectKind.SEGMENTATION:
+            if large_previews and node.kind in (ObjectKind.SEGMENTATION, ObjectKind.DATASET):
                 item.setSizeHint(0, QSize(260, 84))
             item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
             if node.kind == ObjectKind.SEGMENTATION:
@@ -265,6 +265,16 @@ class ObjectBrowser(QTreeWidget):
                 if kind == ObjectKind.DATASET:
                     add_datasets()
                     continue
+                if stage == "preparation" and side == "outputs":
+                    prepared = [
+                        node
+                        for node in dataset_roots(project)
+                        if node.payload.metadata.get("ProcessingHistory")
+                    ]
+                    if prepared:
+                        group = QTreeWidgetItem(self, ["Prepared images"])
+                        for node in prepared:
+                            add_node(group, node)
                 group = QTreeWidgetItem(self, [title])
                 for node in project.items(kind):
                     add_node(group, node)

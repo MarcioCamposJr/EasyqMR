@@ -15,6 +15,28 @@ from easyqmr.application.preparation import check_cancelled
 from easyqmr.application.project import ObjectKind, ProjectObject
 from easyqmr.core.acquisition import readonly, same_geometry
 
+# Brainchop 1.1.7: src/models/mindmap/colormap.json, shared by mindmap-fast.
+BRAIN_LABELS = (
+    ("Unknown", "#000000"),
+    ("Cerebral white matter", "#f5f5f5"),
+    ("Cerebral cortex", "#cd3e4e"),
+    ("Lateral ventricle", "#781286"),
+    ("Inferior lateral ventricle", "#c43afa"),
+    ("Cerebellum white matter", "#dcf8a4"),
+    ("Cerebellum cortex", "#e69422"),
+    ("Thalamus", "#00760e"),
+    ("Caudate", "#7abadc"),
+    ("Putamen", "#ec0db0"),
+    ("Pallidum", "#0c30ff"),
+    ("3rd ventricle", "#ccb68e"),
+    ("4th ventricle", "#2acca4"),
+    ("Brain stem", "#779fb0"),
+    ("Hippocampus", "#dcd814"),
+    ("Amygdala", "#67ffff"),
+    ("Accumbens area", "#ffa500"),
+    ("Ventral DC", "#a52a2a"),
+)
+
 
 @dataclass(frozen=True)
 class BrainPreview:
@@ -142,14 +164,16 @@ def publish_brain(project, preview, name):
     node = project.objects.get(preview.source.id)
     if node is None or node.revision != preview.source.revision:
         raise ValueError("The input changed. Run a new Brainchop preview before saving.")
-    method = json.dumps(preview.provenance, sort_keys=True)
     labels = [int(value) for value in np.unique(preview.labels) if value]
     return [
         project.add_segmentation(
             node.id,
             preview.labels == value,
-            name.strip() if preview.model == "mindgrab" else f"{name.strip()} · label {value}",
-            method=method,
+            name.strip()
+            if preview.model == "mindgrab"
+            else f"{name.strip()} · {BRAIN_LABELS[value][0]}",
+            method=json.dumps({**preview.provenance, "label_value": value}, sort_keys=True),
+            color="#5ec7b8" if preview.model == "mindgrab" else BRAIN_LABELS[value][1],
             observation_index=preview.observation,
         )
         for value in labels

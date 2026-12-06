@@ -110,6 +110,20 @@ def tool_icon(name):
                     [(22, 22), (18, 18)],
                     [(18, 22), (18, 18), (22, 18)],
                 ]
+        elif name == "alignment":
+            painter.drawRect(QRectF(3, 3, 12, 12))
+            painter.drawRect(QRectF(9, 9, 12, 12))
+            paths = [[(3, 20), (7, 20), (7, 16)], [(17, 4), (17, 8), (21, 8)]]
+        elif name == "brain":
+            brain = QPainterPath(QPointF(12, 5))
+            brain.cubicTo(6, 0, 1, 6, 4, 11)
+            brain.cubicTo(0, 15, 5, 22, 11, 19)
+            brain.lineTo(12, 5)
+            brain.cubicTo(18, 0, 23, 6, 20, 11)
+            brain.cubicTo(24, 15, 19, 22, 13, 19)
+            brain.lineTo(12, 5)
+            painter.drawPath(brain)
+            paths = [[(5, 10), (8, 10), (9, 13)], [(19, 10), (16, 10), (15, 13)]]
         elif name == "fill holes":
             painter.drawEllipse(QRectF(3, 3, 18, 18))
             painter.setBrush(QColor("#7dbfb3"))

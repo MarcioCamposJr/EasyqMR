@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from easyqmr.ui.brain_options import BrainOptions
 from easyqmr.ui.icons import tool_icon
 
 
@@ -28,7 +30,15 @@ class SegmentationPanel(QWidget):
         self.setObjectName("segmentationEditor")
         self.current_effect = None
         self.preview_active = False
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(14, 10, 14, 12)
         layout.setSpacing(10)
         header = QHBoxLayout()
@@ -65,7 +75,10 @@ class SegmentationPanel(QWidget):
         self.effect_group = QButtonGroup(self)
         self.effect_buttons = {}
         for heading, effects in [
-            ("CREATE", [("threshold", "Threshold"), ("rectangle", "Rectangle")]),
+            (
+                "CREATE",
+                [("threshold", "Threshold"), ("rectangle", "Rectangle"), ("brain", "Brainchop")],
+            ),
             ("REFINE", [("dilate", "Dilate"), ("erode", "Erode"), ("fill holes", "Fill holes")]),
         ]:
             title = QLabel(heading)
@@ -121,6 +134,8 @@ class SegmentationPanel(QWidget):
             self.plane_combo.addItem(text, axis)
         bounds.addRow("Target plane", self.plane_combo)
         self.options.addWidget(threshold_page)
+        self.brain_options = BrainOptions(controller)
+        self.options.addWidget(self.brain_options)
         self.region_scope = QComboBox()
         self.region_scope.addItems(["Current slice", "All slices"])
         options.addWidget(self.options)
@@ -168,6 +183,8 @@ class SegmentationPanel(QWidget):
         return widget
 
     def select_effect(self, name, *, activate=True):
+        if activate and hasattr(self.controller, "preparation_actions"):
+            self.controller.preparation_actions.clear_preview()
         self.current_effect = name
         self.effect_buttons[name].setChecked(True)
         titles = {
@@ -176,6 +193,7 @@ class SegmentationPanel(QWidget):
             "dilate": "Dilate",
             "erode": "Erode",
             "fill holes": "Fill holes",
+            "brain": "Brainchop anatomical segmentation",
         }
         descriptions = {
             "threshold": "Use the displayed image to define a threshold ROI. "
@@ -185,18 +203,20 @@ class SegmentationPanel(QWidget):
             "dilate": "Expand the active segment by one voxel, respecting its slice extent.",
             "erode": "Shrink the active segment by one voxel, respecting its slice extent.",
             "fill holes": "Fill enclosed holes, respecting the segment's slice extent.",
+            "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
+            "then review and refine the saved segments.",
         }
         for key, button in self.effect_buttons.items():
             button.setToolTip(descriptions[key])
         self.effect_title.setText(titles[name])
         self.description.setText(descriptions[name])
-        self.options.setCurrentIndex(1 if name == "threshold" else 0)
+        self.options.setCurrentIndex(2 if name == "brain" else 1 if name == "threshold" else 0)
         self.scope_options.setVisible(name in ("threshold", "rectangle"))
         self.preview_toggle.setVisible(name in ("threshold", "rectangle"))
-        self.apply_button.setVisible(name != "rectangle")
+        self.apply_button.setVisible(name not in ("rectangle", "brain"))
         self.apply_button.setText("Create segment" if name == "threshold" else "Apply to segment")
         if activate:
-            self.preview_active = True
+            self.preview_active = name != "brain"
             self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
             self.controller._update_controls()
             self.controller.render()

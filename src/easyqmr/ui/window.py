@@ -6,7 +6,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
     QMainWindow,
@@ -25,6 +25,7 @@ from easyqmr.io.dicom import load_dicom_acquisitions
 from easyqmr.io.export import export_analysis
 from easyqmr.io.series import load_mask
 from easyqmr.ui.layout import WorkspaceView
+from easyqmr.ui.preparation_actions import PreparationActions
 from easyqmr.ui.presentation import quality_text
 from easyqmr.ui.project_actions import ProjectActions
 from easyqmr.ui.tasks import Task
@@ -47,6 +48,7 @@ class MainWindow(QMainWindow):
         self.view = WorkspaceView(self)
         self.setCentralWidget(self.view)
         self.project_actions = ProjectActions(self)
+        self.preparation_actions = PreparationActions(self)
         self.cancel_preview_shortcut = QShortcut(QKeySequence("Escape"), self)
         self.cancel_preview_shortcut.activated.connect(self.cancel_segmentation_preview)
         self._build_menu()
@@ -121,6 +123,8 @@ class MainWindow(QMainWindow):
             viewer.set_mode(mode)
 
     def cancel_segmentation_preview(self):
+        if hasattr(self, "preparation_actions"):
+            self.preparation_actions.clear_preview()
         self.view.segmentation_panel.preview_active = False
         if hasattr(self, "project_actions"):
             self.project_actions.rectangle_draft = None
@@ -223,6 +227,7 @@ class MainWindow(QMainWindow):
             editor=self.project_actions.editor,
             description=self.mask_description(),
         )
+        self.preparation_actions.update_state(enabled=loaded and not busy and current)
         try:
             self.fitting_options()
             valid_options = True
@@ -366,6 +371,7 @@ class MainWindow(QMainWindow):
         self.project_actions.refresh(changed=True)
 
     def display_dataset(self, keep_analysis=False):
+        self.preparation_actions.clear_preview(redraw=False)
         acquisition = self.workspace.acquisition
         if acquisition is None:
             return
@@ -608,7 +614,7 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             self.task.requestInterruption()
             self.view.cancel_button.setEnabled(False)
-            self.statusBar().showMessage("Cancelling after the current voxel…")
+            self.statusBar().showMessage("Cancelling the current operation…")
 
     def export_results(self):
         if self.task is not None or self.workspace.analysis is None:
@@ -632,7 +638,9 @@ class MainWindow(QMainWindow):
             self._set_cursor((x, y, self.cursor_ijk[2]))
 
     def select_observation(self, index):
+        self.preparation_actions.clear_preview()
         self.render()
+        self._update_controls()
         if self.workspace.dataset_id is not None:
             self.view.input_browser.select_object(self.workspace.dataset_id, observation=index)
 
@@ -646,6 +654,10 @@ class MainWindow(QMainWindow):
         source = volume[:, :, self.cursor_ijk[2]]
         finite = source[np.isfinite(source)]
         maximum = max(float(np.percentile(finite, 99)), 1e-10) if finite.size else 1
+        mask_node = self.workspace.project.versions.get(
+            (self.workspace.mask_id, self.workspace.mask_revision)
+        )
+        mask_color = QColor(mask_node.payload.color if mask_node else "#5ec7b8").getRgbF()[:3]
         for viewer in (self.view.source_view, self.view.plane_i_view, self.view.plane_j_view):
             axis = viewer.plane_axis
             position = self.cursor_ijk[axis]
@@ -655,15 +667,31 @@ class MainWindow(QMainWindow):
                 mask, _ = acquisition_plane(self.workspace.mask, acquisition.affine, axis, position)
             remaining = [value for value in range(3) if value != axis]
             crosshair = tuple(self.cursor_ijk[value] for value in remaining)
+            title = "Source"
+            limits = (0, maximum)
+            preview = self.project_actions.preview_for_plane(axis, position, observation)
+            preparation = self.preparation_actions.display_plane(plane, axis, position)
+            if preparation is not None:
+                plane, display_limits, title, preview = preparation
+                limits = display_limits or limits
+                mask = None
             viewer.show_image(
                 plane,
                 transform,
-                title="Source",
-                limits=(0, maximum),
+                title=title,
+                limits=limits,
+                units="Display comparison"
+                if preparation is not None and preparation[1] is not None
+                else "Intensity",
                 selected=crosshair,
                 mask=mask,
-                preview=self.project_actions.preview_for_plane(axis, position, observation),
+                mask_color=mask_color,
+                preview=preview,
             )
+            if preparation is not None and preparation[1] is not None:
+                viewer.scale_label.setText(
+                    "Display comparison · intensities scaled for viewing only"
+                )
             viewer.slice_label.setText(f"{position + 1} / {acquisition.shape[axis]}")
         map_id = self.view.map_combo.currentData()
         if self.workspace.run_id and any(

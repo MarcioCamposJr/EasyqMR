@@ -84,6 +84,8 @@ def test_anatomical_segmentation_requires_t1_confirmation_and_saves_labels_separ
     preview = brain.prepare_brain(project, node.id, model="mindmap-fast", confirmed_t1=True)
     masks = brain.publish_brain(project, preview, "Anatomy")
     assert len(masks) == 2
+    assert masks[0].name.endswith("Cerebral white matter")
+    assert masks[1].payload.color == "#cd3e4e"
     assert not np.any(masks[0].payload.mask & masks[1].payload.mask)
     assert all(node.kind == ObjectKind.SEGMENTATION for node in masks)
 
@@ -105,3 +107,26 @@ def test_cancelled_inference_never_calls_native_engine(monkeypatch):
     with pytest.raises(ProcessingCancelled):
         brain.prepare_brain(project, node.id, cancelled=lambda: True)
     assert not calls
+
+
+def test_native_cancellation_terminates_and_reaps_the_process(monkeypatch):
+    class NativeProcess:
+        stopped = False
+
+        def wait(self, timeout=None):
+            if self.stopped:
+                return -15
+            raise brain.subprocess.TimeoutExpired("brainchop", timeout)
+
+        def poll(self):
+            return -15 if self.stopped else None
+
+        def terminate(self):
+            self.stopped = True
+
+    process = NativeProcess()
+    monkeypatch.setattr(brain.subprocess, "Popen", lambda *args, **kwargs: process)
+    checks = iter([False, True])
+    with pytest.raises(ProcessingCancelled):
+        brain._run_native(["brainchop"], None, lambda: next(checks))
+    assert process.stopped

@@ -55,7 +55,7 @@ class ProjectActions:
             view.output_browser.select_object(self.state.mask_id)
         view.output_dock.setWindowTitle(
             {
-                "preparation": "Outputs · Segmentations",
+                "preparation": "Outputs · Prepared images / Segmentations",
                 "quantification": "Outputs · Parametric maps",
                 "analysis": "Outputs · Results",
             }[self.state.stage]
@@ -83,10 +83,10 @@ class ProjectActions:
         else:
             view.acquisition_tabs.setCurrentIndex(0)
         view.inspection_stack.setCurrentWidget(
-            view.segmentation_panel if stage == "preparation" else view.inspection_tabs
+            view.preparation_tabs if stage == "preparation" else view.inspection_tabs
         )
         view.inspection_dock.setWindowTitle(
-            "Segmentation editor" if stage == "preparation" else "Quantitative inspection"
+            "Preparation tools" if stage == "preparation" else "Quantitative inspection"
         )
         view.analysis_tools.setVisible(stage == "analysis")
         view.run_button.setVisible(stage == "quantification")
@@ -510,6 +510,16 @@ class ProjectActions:
             return
         updated, combine = dialog.edited_acquisitions, dialog.combine
         name, order = dialog.name_edit.text(), dialog.observation_order
+        prepare = dialog.prepare_after_import
+
+        def imported(nodes):
+            self._datasets_ready(nodes)
+            if prepare:
+                ids = [node.id for node in nodes]
+                panel = self.window.view.processing_panel
+                panel.reference_combo.setCurrentIndex(panel.reference_combo.findData(ids[0]))
+                self.window.preparation_actions.open_alignment(ids)
+
         self.window._start_task(
             lambda progress, cancelled: import_acquisitions(
                 self.state.project,
@@ -519,7 +529,7 @@ class ProjectActions:
                 name=name,
                 order=order,
             ),
-            self._datasets_ready,
+            imported,
             "Importing reviewed datasets…",
         )
 

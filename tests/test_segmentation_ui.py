@@ -9,8 +9,10 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     window = desktop_window
     window.set_series(series, "Source")
     view = window.view
-    assert view.inspection_dock.windowTitle() == "Segmentation editor"
-    assert view.inspection_stack.currentWidget() is view.segmentation_panel
+    assert view.inspection_dock.windowTitle() == "Preparation tools"
+    assert view.inspection_stack.currentWidget() is view.preparation_tabs
+    assert [view.preparation_tabs.tabText(i) for i in range(2)] == ["Processing", "Segmentation"]
+    assert view.preparation_tabs.currentWidget() is view.processing_panel
     assert view.acquisition_tabs.currentIndex() == 0
     assert view.acquisition_tabs.isTabVisible(0)
     assert not view.acquisition_tabs.isTabVisible(1)
@@ -24,7 +26,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
     assert view.acquisition_tabs.isTabVisible(2)
     window.view.workspace_tabs.setCurrentIndex(0)
-    assert view.inspection_stack.currentWidget() is view.segmentation_panel
+    assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert view.acquisition_tabs.currentIndex() == 0
 
 

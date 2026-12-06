@@ -144,6 +144,7 @@ class Project:
         name,
         *,
         method="imported",
+        color="#5ec7b8",
         plane_axis=None,
         slice_index=None,
         observation_index=None,
@@ -161,6 +162,7 @@ class Project:
         payload = Segmentation(
             readonly(mask, bool),
             acquisition.affine,
+            color=color,
             method=method,
             plane_axis=plane_axis,
             slice_index=slice_index,

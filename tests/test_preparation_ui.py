@@ -1,0 +1,201 @@
+import os
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from test_brain import fake_engine
+from test_workflows import wait_task
+
+from easyqmr.application.project import ObjectKind, Project
+from easyqmr.core.acquisition import Acquisition
+
+
+def alignment_inputs(window, series):
+    window.set_acquisition(Acquisition(series.data[..., 0], series.affine), "Reference")
+    reference = window.workspace.dataset_id
+    window.set_acquisition(Acquisition(series.data[..., 1], series.affine), "Moving")
+    moving = window.workspace.dataset_id
+    window.preparation_actions.open_alignment([reference, moving])
+    panel = window.view.processing_panel
+    panel.method_combo.setCurrentIndex(panel.method_combo.findData("resample"))
+    return reference, moving
+
+
+def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(desktop_window, series):
+    window = desktop_window
+    reference, moving = alignment_inputs(window, series)
+    panel = window.view.processing_panel
+    project = window.workspace.project
+    original = project.get(moving).payload.data.copy()
+    panel.preview_button.click()
+    wait_task(window)
+    assert window.workspace.dataset_id == reference
+    assert len(project.objects) == 2
+    assert not panel.save_button.isEnabled()
+    assert window.preparation_actions.preview is not None
+    for mode in ("Blend", "Checkerboard", "Reference", "Prepared image"):
+        panel.mode_combo.setCurrentText(mode)
+        for axis in range(3):
+            index = window.cursor_ijk[axis]
+            plane = np.take(project.get(reference).payload.data, index, axis=axis)
+            result = window.preparation_actions.display_plane(plane, axis, index)
+            assert result[0].shape == plane.shape
+            assert np.isfinite(result[0]).all()
+    np.testing.assert_array_equal(project.get(moving).payload.data, original)
+    panel.create_set.setChecked(True)
+    panel.review_check.setChecked(True)
+    assert panel.save_button.isEnabled()
+    panel.save_button.click()
+    assert window.preparation_actions.preview is None
+    assert len(project.items(ObjectKind.DATASET)) == 4
+    assert window.workspace.acquisition.observation_count == 2
+    np.testing.assert_array_equal(window.workspace.acquisition.data, series.data[..., :2])
+    assert window.project_actions.dirty
+    root = window.view.output_browser.topLevelItem(0)
+    assert root.text(0) == "Prepared images" and root.childCount() == 1
+
+
+def test_changing_registration_parameters_discards_a_reviewed_preview(desktop_window, series):
+    window = desktop_window
+    alignment_inputs(window, series)
+    panel = window.view.processing_panel
+    panel.preview_button.click()
+    wait_task(window)
+    panel.review_check.setChecked(True)
+    panel.interpolation_combo.setCurrentIndex(1)
+    assert window.preparation_actions.preview is None
+    assert not panel.save_button.isEnabled()
+    assert not panel.review_check.isChecked()
+    assert len(window.workspace.project.objects) == 2
+
+
+def test_brain_extraction_preview_scroll_save_and_manual_refinement(desktop_window, monkeypatch):
+    fake_engine(monkeypatch)
+    window = desktop_window
+    acquisition = Acquisition(np.arange(125).reshape(5, 5, 5), np.eye(4))
+    window.set_acquisition(acquisition, "T2")
+    panel = window.view.processing_panel
+    panel.select_tool("brain")
+    options = panel.brain_options
+    options.preview_button.click()
+    wait_task(window)
+    preview = window.preparation_actions.preview
+    assert preview is not None and len(window.workspace.project.objects) == 1
+    window.step_plane(2, -1)
+    assert window.preparation_actions.preview is preview
+    assert window.view.source_view._preview_fill is not None
+    assert not options.save_button.isEnabled()
+    options.review_check.setChecked(True)
+    options.save_button.click()
+    assert window.workspace.mask.sum() == 8
+    assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
+    window.view.preparation_tabs.setCurrentIndex(1)
+    segment = window.view.segmentation_panel
+    segment.select_effect("dilate")
+    segment.apply_button.click()
+    assert window.workspace.mask.sum() > 8
+    np.testing.assert_array_equal(window.workspace.acquisition.data, acquisition.data)
+
+
+def test_anatomical_brainchop_tool_requires_explicit_t1_confirmation(desktop_window, monkeypatch):
+    fake_engine(monkeypatch)
+    window = desktop_window
+    window.set_acquisition(Acquisition(np.arange(125).reshape(5, 5, 5), np.eye(4)), "T1")
+    window.view.preparation_tabs.setCurrentIndex(1)
+    panel = window.view.segmentation_panel
+    panel.select_effect("brain")
+    options = panel.brain_options
+    assert not options.preview_button.isEnabled()
+    options.confirm_t1.setChecked(True)
+    assert options.preview_button.isEnabled()
+    options.preview_button.click()
+    wait_task(window)
+    assert options.label_combo.count() == 3
+    options.label_combo.setCurrentIndex(1)
+    options.review_check.setChecked(True)
+    options.save_button.click()
+    assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 2
+    window.set_acquisition(Acquisition(np.arange(125).reshape(5, 5, 5), np.eye(4)), "T2")
+    assert not options.confirm_t1.isChecked()
+    assert not options.preview_button.isEnabled()
+
+
+def test_import_and_prepare_opens_alignment_without_combining_incompatible_images(
+    desktop_window, series, monkeypatch
+):
+    from PySide6.QtWidgets import QDialog
+
+    from easyqmr.ui.acquisition_editor import AcquisitionEditor
+
+    first = Acquisition.from_echo_series(series)
+    affine = first.affine.copy()
+    affine[2, 3] += 40
+    second = replace(first, affine=affine)
+
+    def review(dialog):
+        assert not dialog.combine_check.isEnabled()
+        dialog.prepare_button.click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(AcquisitionEditor, "exec", review)
+    window = desktop_window
+    window.project_actions.review_import([("First", first), ("Second", second)])
+    wait_task(window)
+    panel = window.view.processing_panel
+    assert window.view.preparation_tabs.currentWidget() is panel
+    assert panel.moving_list.count() == 1 and len(panel.moving_ids()) == 1
+    assert len(window.workspace.project.objects) == 2
+    assert window.preparation_actions.preview is None
+    assert panel.preview_button.isEnabled()
+    assert panel.reference_combo.currentText() == "First"
+
+
+def test_switching_project_or_dataset_does_not_reuse_a_processing_preview(desktop_window, series):
+    window = desktop_window
+    alignment_inputs(window, series)
+    panel = window.view.processing_panel
+    panel.preview_button.click()
+    wait_task(window)
+    assert window.preparation_actions.preview is not None
+    replacement = Project()
+    replacement.add_dataset(Acquisition(np.ones((2, 2, 2)), np.eye(4)), "Different shape")
+    window.project_actions.adopt(replacement)
+    assert window.preparation_actions.preview is None
+    assert panel.reference_combo.count() == 1
+    assert panel.moving_list.count() == 0
+    assert not panel.save_button.isEnabled()
+
+
+@pytest.mark.skipif(os.environ.get("EASYQMR_RENDER_TESTS") != "1", reason="Requires OpenGL")
+def test_preview_changes_display_range_and_keeps_all_three_vtk_planes_visible(
+    desktop_window, qt_app
+):
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
+
+    window = desktop_window
+    window.show()
+    x, y, z = np.indices((24, 28, 20))
+    volume = (x + y + z).astype(float) * 20
+    first = Acquisition(volume, np.diag([1.3, 1.3, 1.7, 1.0]))
+    window.set_acquisition(first, "Reference")
+    reference = window.workspace.dataset_id
+    window.set_acquisition(replace(first, data=volume * 0.7), "Moving")
+    moving = window.workspace.dataset_id
+    window.preparation_actions.open_alignment([reference, moving])
+    panel = window.view.processing_panel
+    panel.method_combo.setCurrentIndex(panel.method_combo.findData("resample"))
+    panel.preview_button.click()
+    wait_task(window)
+    qt_app.processEvents()
+    for viewer in (window.view.source_view, window.view.plane_i_view, window.view.plane_j_view):
+        assert viewer.lut.GetRange() == (0, 1)
+        viewer.canvas.render_scene()
+        capture = vtkWindowToImageFilter()
+        capture.SetInput(viewer.canvas.GetRenderWindow())
+        capture.ReadFrontBufferOff()
+        capture.Update()
+        pixels = vtk_to_numpy(capture.GetOutput().GetPointData().GetScalars())
+        assert np.count_nonzero(np.all(pixels[:, :3] > 50, axis=1)) > 1000
+    panel.discard_button.click()
+    assert window.view.source_view.lut.GetRange()[1] > 100

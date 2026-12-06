@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 import numpy as np
+import scipy
 from scipy.ndimage import affine_transform
 
 from easyqmr.application.acquisitions import combine_acquisitions
@@ -156,6 +157,7 @@ def resample_acquisition(
         "reference_shape": list(reference.shape),
         "reference_affine": reference.affine.tolist(),
         "interpolation": interpolation,
+        "resampling_engine": {"name": "SciPy", "version": scipy.__version__},
         "outside_coverage": "NaN",
     }
     metadata = {
