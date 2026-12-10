@@ -42,3 +42,29 @@ def test_lookup_tables_distinguish_invalid_and_valid_values():
     statuses = lookup_table("gray", (-0.5, 5.5), statuses=True)
     assert statuses.GetNumberOfTableValues() == 6
     assert statuses.GetTableValue(0) != statuses.GetTableValue(1)
+
+
+def test_vtk_canvas_shutdown_stops_rendering_and_finalizes_once(qt_app, monkeypatch):
+    from PySide6.QtGui import QShowEvent
+    from PySide6.QtWidgets import QWidget
+
+    from easyqmr.ui.vtk_canvas import VTKCanvas
+
+    parent = QWidget()
+    canvas = VTKCanvas(parent)
+    interactor = canvas.GetRenderWindow().GetInteractor()
+    finalizations = []
+    initializations = []
+
+    def finalize():
+        finalizations.append((interactor.GetEnableRender(), canvas._Timer.isActive()))
+
+    monkeypatch.setattr(canvas, "Initialize", lambda: initializations.append(True))
+    monkeypatch.setattr(canvas, "Finalize", finalize)
+    canvas.CreateTimer(None, None)
+
+    canvas.shutdown()
+    canvas.showEvent(QShowEvent())
+    assert canvas.close()
+    assert initializations == []
+    assert finalizations == [(False, False)]

@@ -26,6 +26,8 @@ class VTKCanvas(QVTKRenderWindowInteractor):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._finalized:
+            return
         if not self._initialized:
             self.Initialize()
             self._initialized = True
@@ -53,8 +55,11 @@ class VTKCanvas(QVTKRenderWindowInteractor):
     def shutdown(self):
         if not self._finalized:
             self._finalized = True
+            self._Timer.stop()
+            # A queued Qt paint can still reach the interactor during close.
+            self.GetRenderWindow().GetInteractor().EnableRenderOff()
             self.Finalize()
 
     def closeEvent(self, event):
         self.shutdown()
-        super().closeEvent(event)
+        event.accept()
