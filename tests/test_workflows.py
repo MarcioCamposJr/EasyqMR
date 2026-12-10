@@ -26,19 +26,38 @@ def wait_task(window):
 
 @pytest.mark.parametrize("model_id", ["mono_t2", "mono_t2star"])
 def test_preparation_quantification_analysis_share_real_objects(desktop_window, series, model_id):
+    from PySide6.QtCore import Qt
+
     window = desktop_window
     window.set_series(series, "T2 acquisition")
     assert window.view.workspace_tabs.count() == 3
+    window.view.echo_combo.setCurrentIndex(2)
     window.project_actions.rectangle(0, 0, 2, 1)
     mask_id = window.workspace.mask_id
     project = window.workspace.project
     assert len(project.items(ObjectKind.SEGMENTATION)) == 1
     assert np.count_nonzero(window.workspace.mask) == 6
+    preview_size = window.view.output_browser.iconSize()
     window.view.workspace_tabs.setCurrentIndex(1)
     assert window.workspace.mask_id == mask_id
+    browser = window.view.input_browser
+    masks = browser.topLevelItem(0)
+    mask = masks.child(0)
+    assert masks.text(0) == "Masks"
+    assert browser.iconSize() == preview_size
+    assert mask.data(0, Qt.ItemDataRole.UserRole) == mask_id
+    assert browser.currentItem() is mask
+    window.view.clear_mask_button.click()
+    assert window.workspace.mask_id is None
+    assert browser.currentItem() is None
+    window.view.echo_combo.setCurrentIndex(0)
+    browser.setCurrentItem(mask)
+    assert window.workspace.mask_id == mask_id
+    assert window.view.echo_combo.currentIndex() == 2
+    assert browser.currentItem() is mask
     window.view.model_combo.setCurrentIndex(window.view.model_combo.findData(model_id))
     window.view.confirm_sequence.setChecked(True)
-    window.run_analysis()
+    window.view.run_button.click()
     wait_task(window)
     run_id = window.workspace.run_id
     assert len(project.items(ObjectKind.FIT)) == 1

@@ -5,6 +5,7 @@ from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHeaderView,
     QTreeWidget,
     QTreeWidgetItem,
     QTreeWidgetItemIterator,
@@ -130,8 +131,17 @@ class ObjectBrowser(QTreeWidget):
             return
         self._signature = signature
         large_previews = stage == "preparation" and side == "outputs"
-        self.setIconSize(QSize(72, 72) if large_previews else QSize(16, 16))
-        self.setColumnWidth(0, 260 if large_previews else 210 if side == "inputs" else 175)
+        mask_previews = stage == "quantification" and side == "inputs"
+        self.setIconSize(QSize(72, 72) if large_previews or mask_previews else QSize(16, 16))
+        header = self.header()
+        header.setStretchLastSection(not mask_previews)
+        if mask_previews:
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        else:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            self.setColumnWidth(0, 260 if large_previews else 210 if side == "inputs" else 175)
+        small_preview = 16 if mask_previews else 36
         selected = {
             (
                 item.data(0, Qt.ItemDataRole.UserRole) or item.data(0, IMPORT_GROUP_ROLE),
@@ -160,9 +170,12 @@ class ObjectBrowser(QTreeWidget):
                 name += "\n" + node.payload.location_label
             item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
             item.setData(0, Qt.ItemDataRole.UserRole, node.id)
-            item.setIcon(0, thumbnail(node, 72 if large_previews else 36))
-            if large_previews and node.kind in (ObjectKind.SEGMENTATION, ObjectKind.DATASET):
-                item.setSizeHint(0, QSize(260, 84))
+            large_preview = large_previews or (
+                mask_previews and node.kind == ObjectKind.SEGMENTATION
+            )
+            item.setIcon(0, thumbnail(node, 72 if large_preview else small_preview))
+            if large_preview:
+                item.setSizeHint(0, QSize(260 if large_previews else 0, 84))
             item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
             if node.kind == ObjectKind.SEGMENTATION:
                 source = project.get(node.parents[0].id).name if node.parents else "Unknown source"
@@ -203,7 +216,7 @@ class ObjectBrowser(QTreeWidget):
                         child = QTreeWidgetItem(parent, [caption])
                         child.setData(0, Qt.ItemDataRole.UserRole, node.id)
                         child.setData(0, OBSERVATION_ROLE, observation)
-                        child.setIcon(0, thumbnail(node, observation=observation))
+                        child.setIcon(0, thumbnail(node, small_preview, observation=observation))
                         source = (
                             sources[observation].get("label", "")
                             if observation < len(sources)
@@ -251,8 +264,8 @@ class ObjectBrowser(QTreeWidget):
                 ("preparation", "inputs"): [(ObjectKind.DATASET, "Image datasets")],
                 ("preparation", "outputs"): [(ObjectKind.SEGMENTATION, "Segmentations")],
                 ("quantification", "inputs"): [
+                    (ObjectKind.SEGMENTATION, "Masks"),
                     (ObjectKind.DATASET, "Image datasets"),
-                    (ObjectKind.SEGMENTATION, "Segmentations / masks"),
                 ],
                 ("analysis", "inputs"): [
                     (ObjectKind.MAP, "Parametric maps"),

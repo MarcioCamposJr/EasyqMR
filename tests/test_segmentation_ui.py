@@ -18,7 +18,10 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.preparation_tabs.currentWidget() is view.processing_panel
     assert view.data_tabs.tabText(0) == "Data"
     assert view.data_tabs.isVisible()
-    assert view.quantification_tabs.isHidden()
+    model_index = view.inspection_tabs.indexOf(view.parameter_panel)
+    assert view.inspection_tabs.tabText(model_index) == "Model"
+    assert not view.inspection_tabs.isTabVisible(model_index)
+    assert view.mask_controls.isHidden()
     scroll = view.acquisition_dock.widget()
     notice = next(
         label
@@ -37,14 +40,16 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.inspection_stack.currentWidget() is view.inspection_tabs
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
     assert view.data_tabs.isHidden()
-    assert view.quantification_tabs.isVisible()
-    assert [view.quantification_tabs.tabText(i) for i in range(2)] == ["Model", "Region"]
+    assert view.mask_controls.isVisible()
+    assert view.acquisition_dock.windowTitle() == "Masks and images"
+    assert view.inspection_tabs.currentWidget() is view.parameter_panel
     assert view.import_panel.isHidden()
     assert view.inputs_heading.isHidden()
     assert not view.input_browser.isHidden()
     view.workspace_tabs.setCurrentIndex(2)
     assert view.data_tabs.isHidden()
-    assert view.quantification_tabs.isHidden()
+    assert view.mask_controls.isHidden()
+    assert not view.inspection_tabs.isTabVisible(model_index)
     assert view.import_panel.isHidden()
     assert view.inputs_heading.isHidden()
     assert not view.input_browser.isHidden()

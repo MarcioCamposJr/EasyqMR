@@ -487,6 +487,7 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             return
         self.workspace.set_mask(None)
+        self.view.input_browser.setCurrentItem(None)
         self.display_mask()
 
     def invalidate(self):
@@ -647,7 +648,10 @@ class MainWindow(QMainWindow):
         self.preparation_actions.clear_preview()
         self.render()
         self._update_controls()
-        if self.workspace.dataset_id is not None:
+        mask_selected = (
+            self.workspace.stage == "quantification" and self.workspace.mask_id is not None
+        )
+        if self.workspace.dataset_id is not None and not mask_selected:
             self.view.input_browser.select_object(self.workspace.dataset_id, observation=index)
 
     def render(self):

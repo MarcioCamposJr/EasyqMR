@@ -81,14 +81,16 @@ class ProjectActions:
         view.acquisition_dock.setWindowTitle(
             {
                 "preparation": "Project",
-                "quantification": "Quantification setup",
+                "quantification": "Masks and images",
                 "analysis": "Maps and regions",
             }[stage]
         )
         view.data_tabs.setVisible(stage == "preparation")
-        view.quantification_tabs.setVisible(stage == "quantification")
+        view.mask_controls.setVisible(stage == "quantification")
+        model_index = view.inspection_tabs.indexOf(view.parameter_panel)
+        view.inspection_tabs.setTabVisible(model_index, stage == "quantification")
         if stage == "quantification":
-            view.quantification_tabs.setCurrentWidget(view.parameter_panel)
+            view.inspection_tabs.setCurrentWidget(view.parameter_panel)
         view.inspection_stack.setCurrentWidget(
             view.preparation_tabs if stage == "preparation" else view.inspection_tabs
         )
@@ -96,11 +98,10 @@ class ProjectActions:
             "Preparation tools" if stage == "preparation" else "Quantitative inspection"
         )
         view.analysis_tools.setVisible(stage == "analysis")
-        view.run_button.setVisible(stage == "quantification")
-        view.probe_button.setVisible(stage == "quantification")
-        view.roi_probe_button.setVisible(stage == "quantification")
         view.analyze_button.setVisible(stage == "analysis")
         self.refresh()
+        if stage == "quantification" and self.state.mask_id is not None:
+            view.input_browser.select_object(self.state.mask_id)
         self.window.render()
 
     def apply_layout(self, index):
@@ -784,6 +785,7 @@ class ProjectActions:
             view.echo_combo.clear()
             view.map_combo.clear()
             view.source_label.setText("No acquisition loaded")
+            view.mask_label.setText(self.window.mask_description())
             view.metadata.setText("Import a dataset to begin.")
             for metric in view.metric_labels:
                 metric.setText("—")
