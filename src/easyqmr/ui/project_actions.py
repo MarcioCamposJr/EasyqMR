@@ -85,14 +85,10 @@ class ProjectActions:
                 "analysis": "Maps and regions",
             }[stage]
         )
-        view.acquisition_tabs.setVisible(stage != "analysis")
-        view.acquisition_tabs.setTabVisible(0, stage == "preparation")
-        view.acquisition_tabs.setTabVisible(1, stage == "quantification")
-        view.acquisition_tabs.setTabVisible(2, stage == "quantification")
+        view.data_tabs.setVisible(stage == "preparation")
+        view.quantification_tabs.setVisible(stage == "quantification")
         if stage == "quantification":
-            view.acquisition_tabs.setCurrentIndex(1)
-        elif stage == "preparation":
-            view.acquisition_tabs.setCurrentIndex(0)
+            view.quantification_tabs.setCurrentWidget(view.parameter_panel)
         view.inspection_stack.setCurrentWidget(
             view.preparation_tabs if stage == "preparation" else view.inspection_tabs
         )

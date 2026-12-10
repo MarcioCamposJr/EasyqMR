@@ -222,6 +222,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy)
         self.view.protocol_button.setEnabled(loaded and not busy and current)
         self.view.parameter_panel.setEnabled(fitting and not busy and current)
+        self.view.progress.setVisible(busy)
         self.import_mask_action.setEnabled(loaded and not busy and current)
         self.view.combine_button.setEnabled(
             not busy and len(self.project_actions.selected_dataset_ids()) >= 2

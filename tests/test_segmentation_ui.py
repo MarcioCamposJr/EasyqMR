@@ -3,18 +3,31 @@ import numpy as np
 from easyqmr.application.project import ObjectKind
 
 
-def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series):
+def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series, qt_app):
+    from PySide6.QtWidgets import QLabel
+
     window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
     window.set_series(series, "Source")
+    qt_app.processEvents()
     view = window.view
     assert view.inspection_dock.windowTitle() == "Preparation tools"
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert [view.preparation_tabs.tabText(i) for i in range(2)] == ["Processing", "Segmentation"]
     assert view.preparation_tabs.currentWidget() is view.processing_panel
-    assert view.acquisition_tabs.currentIndex() == 0
-    assert view.acquisition_tabs.isTabVisible(0)
-    assert not view.acquisition_tabs.isTabVisible(1)
-    assert not view.acquisition_tabs.isTabVisible(2)
+    assert view.data_tabs.tabText(0) == "Data"
+    assert view.data_tabs.isVisible()
+    assert view.quantification_tabs.isHidden()
+    scroll = view.acquisition_dock.widget()
+    notice = next(
+        label
+        for label in scroll.widget().findChildren(QLabel)
+        if label.text().startswith("Research software")
+    )
+    assert view.data_tabs.geometry().bottom() < notice.y()
+    assert notice.geometry().bottom() < scroll.viewport().height()
+    assert scroll.verticalScrollBar().maximum() == 0
     assert not view.import_panel.isHidden()
     assert not view.inputs_heading.isHidden()
     layout = view.import_panel.parentWidget().layout()
@@ -23,20 +36,21 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     view.workspace_tabs.setCurrentIndex(1)
     assert view.inspection_stack.currentWidget() is view.inspection_tabs
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
-    assert not view.acquisition_tabs.isTabVisible(0)
-    assert view.acquisition_tabs.isTabVisible(1)
-    assert view.acquisition_tabs.isTabVisible(2)
+    assert view.data_tabs.isHidden()
+    assert view.quantification_tabs.isVisible()
+    assert [view.quantification_tabs.tabText(i) for i in range(2)] == ["Model", "Region"]
     assert view.import_panel.isHidden()
     assert view.inputs_heading.isHidden()
     assert not view.input_browser.isHidden()
     view.workspace_tabs.setCurrentIndex(2)
-    assert view.acquisition_tabs.isHidden()
+    assert view.data_tabs.isHidden()
+    assert view.quantification_tabs.isHidden()
     assert view.import_panel.isHidden()
     assert view.inputs_heading.isHidden()
     assert not view.input_browser.isHidden()
     view.workspace_tabs.setCurrentIndex(0)
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
-    assert view.acquisition_tabs.currentIndex() == 0
+    assert view.data_tabs.isVisible()
     assert not view.import_panel.isHidden()
 
 
@@ -65,6 +79,7 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
     qt_app.processEvents()
     dock = desktop_window.view.acquisition_dock
     assert dock.widget().horizontalScrollBar().maximum() == 0
+    assert dock.widget().verticalScrollBar().maximum() == 0
     actions = [
         desktop_window.open_project_action,
         desktop_window.import_dicom_action,

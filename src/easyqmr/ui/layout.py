@@ -208,11 +208,13 @@ class WorkspaceView(QWidget):
         self.input_browser.customContextMenuRequested.connect(
             lambda point: controller.project_actions.context_menu(self.input_browser, point)
         )
+        self.input_browser.setMinimumHeight(self.input_browser.minimumSizeHint().height())
+        self.input_browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         layout.addWidget(self.input_browser, 2)
-        tabs = QTabWidget()
+        self.data_tabs = QTabWidget()
         data_tab = QWidget()
         data_layout = QVBoxLayout(data_tab)
-        data_layout.setContentsMargins(3, 12, 3, 10)
+        data_layout.setContentsMargins(3, 6, 3, 2)
         self.metadata = label("Load an acquisition to review echoes and geometry.", "muted")
         self.metadata.setWordWrap(True)
         data_layout.addWidget(self.metadata)
@@ -231,9 +233,10 @@ class WorkspaceView(QWidget):
         self.combine_button.setToolTip("Select two or more datasets in Inputs with Ctrl or Shift")
         self.combine_button.clicked.connect(lambda: controller.project_actions.combine_selected())
         data_layout.addWidget(self.combine_button)
-        data_layout.addStretch()
-        tabs.addTab(data_tab, "Data")
+        self.data_tabs.addTab(data_tab, "Data")
+        layout.addWidget(self.data_tabs)
 
+        tabs = QTabWidget()
         self.parameter_panel = QWidget()
         parameter_layout = QVBoxLayout(self.parameter_panel)
         parameter_layout.setContentsMargins(3, 12, 3, 10)
@@ -316,7 +319,7 @@ class WorkspaceView(QWidget):
         region_layout.addWidget(hint)
         region_layout.addStretch()
         tabs.addTab(region_tab, "Region")
-        self.acquisition_tabs = tabs
+        self.quantification_tabs = tabs
         layout.addWidget(tabs, 1)
         self.analysis_tools = QWidget()
         analysis_layout = QVBoxLayout(self.analysis_tools)
