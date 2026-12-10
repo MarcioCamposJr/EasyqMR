@@ -8,12 +8,14 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStackedWidget,
@@ -179,7 +181,7 @@ class WorkspaceView(QWidget):
         return button
 
     def _build_acquisition_dock(self, controller):
-        self.acquisition_dock = QDockWidget("Inputs", controller)
+        self.acquisition_dock = QDockWidget("Project", controller)
         self.acquisition_dock.setObjectName("acquisitionDock")
         self.acquisition_dock.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
@@ -190,6 +192,10 @@ class WorkspaceView(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
+        self.import_panel = QWidget()
+        layout.addWidget(self.import_panel)
+        self.inputs_heading = label("Inputs", "section")
+        layout.addWidget(self.inputs_heading)
         self.source_label = label("No acquisition loaded", "muted")
         self.source_label.setWordWrap(True)
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -305,7 +311,7 @@ class WorkspaceView(QWidget):
         self.clear_mask_button = QPushButton("Use full volume")
         self.clear_mask_button.clicked.connect(controller.clear_mask)
         region_layout.addWidget(self.clear_mask_button)
-        hint = label("Select a segmentation in Inputs, or use the full volume.", "muted")
+        hint = label("Select a segmentation above, or use the full volume.", "muted")
         hint.setWordWrap(True)
         region_layout.addWidget(hint)
         region_layout.addStretch()
@@ -316,7 +322,7 @@ class WorkspaceView(QWidget):
         analysis_layout = QVBoxLayout(self.analysis_tools)
         analysis_layout.setContentsMargins(0, 4, 0, 4)
         note = label(
-            "Select maps and regions in Inputs. With no ROI selected, "
+            "Select maps and regions above. With no ROI selected, "
             "analysis uses the full valid volume.",
             "muted",
         )
@@ -344,9 +350,25 @@ class WorkspaceView(QWidget):
         layout.addWidget(note)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scrollbar_width = scroll.verticalScrollBar().sizeHint().width()
+        scroll.setMinimumWidth(content.minimumWidth() + scrollbar_width)
         scroll.setWidget(content)
         self.acquisition_dock.setWidget(scroll)
         controller.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.acquisition_dock)
+
+    def add_import_actions(self, project, dicom, nifti):
+        layout = QGridLayout(self.import_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.setColumnStretch(0, 1)
+        layout.setColumnStretch(1, 1)
+        for action, row, column, span in ((project, 0, 0, 2), (dicom, 1, 0, 1), (nifti, 1, 1, 1)):
+            button = QToolButton()
+            button.setDefaultAction(action)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setMinimumHeight(44)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            layout.addWidget(button, row, column, 1, span)
 
     def _build_inspection_dock(self, controller):
         self.inspection_dock = QDockWidget("Quantitative inspection", controller)

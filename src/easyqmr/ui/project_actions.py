@@ -76,11 +76,22 @@ class ProjectActions:
         view = self.window.view
         if stage != "preparation" and view.source_view.mode == "rectangle":
             self.window.set_interaction_mode("cursor")
+        view.import_panel.setVisible(stage == "preparation")
+        view.inputs_heading.setVisible(stage == "preparation")
+        view.acquisition_dock.setWindowTitle(
+            {
+                "preparation": "Project",
+                "quantification": "Quantification setup",
+                "analysis": "Maps and regions",
+            }[stage]
+        )
+        view.acquisition_tabs.setVisible(stage != "analysis")
+        view.acquisition_tabs.setTabVisible(0, stage == "preparation")
         view.acquisition_tabs.setTabVisible(1, stage == "quantification")
         view.acquisition_tabs.setTabVisible(2, stage == "quantification")
         if stage == "quantification":
             view.acquisition_tabs.setCurrentIndex(1)
-        else:
+        elif stage == "preparation":
             view.acquisition_tabs.setCurrentIndex(0)
         view.inspection_stack.setCurrentWidget(
             view.preparation_tabs if stage == "preparation" else view.inspection_tabs

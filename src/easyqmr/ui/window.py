@@ -58,9 +58,13 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self):
         menu = self.menuBar().addMenu("File")
+        action = menu.addAction("New project")
+        action.setShortcut("Ctrl+N")
+        action.triggered.connect(self.project_actions.new)
+        self.open_project_action = menu.addAction("Open project…")
+        self.open_project_action.setShortcut("Ctrl+Shift+O")
+        self.open_project_action.triggered.connect(self.project_actions.open)
         for title, shortcut, callback in [
-            ("New project", "Ctrl+N", self.project_actions.new),
-            ("Open project…", "Ctrl+Shift+O", self.project_actions.open),
             ("Save project", "Ctrl+S", self.project_actions.save),
             (
                 "Save project as…",
@@ -84,6 +88,9 @@ class MainWindow(QMainWindow):
             action.triggered.connect(callback)
             menu.addAction(action)
             setattr(self, name, action)
+        self.view.add_import_actions(
+            self.open_project_action, self.import_dicom_action, self.import_nifti_action
+        )
         menu.addSeparator()
         self.export_action = menu.addAction("Export analysis…")
         self.export_action.setShortcut("Ctrl+E")
@@ -203,6 +210,7 @@ class MainWindow(QMainWindow):
             == self.workspace.project.get(self.workspace.mask_id).revision
         )
         for widget in [
+            self.open_project_action,
             self.import_nifti_action,
             self.import_dicom_action,
             self.import_map_action,

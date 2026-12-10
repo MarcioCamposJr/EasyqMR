@@ -4,8 +4,6 @@ from easyqmr.application.project import ObjectKind
 
 
 def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series):
-    from PySide6.QtWidgets import QAbstractButton
-
     window = desktop_window
     window.set_series(series, "Source")
     view = window.view
@@ -17,17 +15,72 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.acquisition_tabs.isTabVisible(0)
     assert not view.acquisition_tabs.isTabVisible(1)
     assert not view.acquisition_tabs.isTabVisible(2)
-    assert not any(
-        button.text().startswith(("Import", "Open"))
-        for button in view.acquisition_dock.findChildren(QAbstractButton)
-    )
-    window.view.workspace_tabs.setCurrentIndex(1)
+    assert not view.import_panel.isHidden()
+    assert not view.inputs_heading.isHidden()
+    layout = view.import_panel.parentWidget().layout()
+    assert layout.indexOf(view.import_panel) < layout.indexOf(view.inputs_heading)
+    assert layout.indexOf(view.inputs_heading) < layout.indexOf(view.input_browser)
+    view.workspace_tabs.setCurrentIndex(1)
     assert view.inspection_stack.currentWidget() is view.inspection_tabs
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
+    assert not view.acquisition_tabs.isTabVisible(0)
+    assert view.acquisition_tabs.isTabVisible(1)
     assert view.acquisition_tabs.isTabVisible(2)
-    window.view.workspace_tabs.setCurrentIndex(0)
+    assert view.import_panel.isHidden()
+    assert view.inputs_heading.isHidden()
+    assert not view.input_browser.isHidden()
+    view.workspace_tabs.setCurrentIndex(2)
+    assert view.acquisition_tabs.isHidden()
+    assert view.import_panel.isHidden()
+    assert view.inputs_heading.isHidden()
+    assert not view.input_browser.isHidden()
+    view.workspace_tabs.setCurrentIndex(0)
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert view.acquisition_tabs.currentIndex() == 0
+    assert not view.import_panel.isHidden()
+
+
+def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt_app, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QToolButton
+
+    calls = []
+
+    def open_file(parent, title, *args, **kwargs):
+        calls.append(title)
+        return "", ""
+
+    def open_files(parent, title, *args, **kwargs):
+        calls.append(title)
+        return [], ""
+
+    def open_folder(parent, title):
+        calls.append(title)
+        return ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", open_file)
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", open_files)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", open_folder)
+    desktop_window.resize(desktop_window.minimumSize())
+    desktop_window.show()
+    qt_app.processEvents()
+    dock = desktop_window.view.acquisition_dock
+    assert dock.widget().horizontalScrollBar().maximum() == 0
+    actions = [
+        desktop_window.open_project_action,
+        desktop_window.import_dicom_action,
+        desktop_window.import_nifti_action,
+    ]
+    buttons = desktop_window.view.import_panel.findChildren(QToolButton)
+    assert [button.defaultAction() for button in buttons] == actions
+    for button in buttons:
+        assert button.isVisible()
+        assert button.minimumHeight() >= 44
+        button.click()
+    assert calls == [
+        "Open project",
+        "Select a folder containing classic DICOM MR series",
+        "Import NIfTI datasets",
+    ]
 
 
 def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series):
