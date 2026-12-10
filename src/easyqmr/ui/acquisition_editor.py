@@ -81,9 +81,8 @@ class AcquisitionEditor(QDialog):
                 validate_combination(acquisitions, labels)
             except ValueError as error:
                 self._combination_error = str(error)
-        compatible_batch = len(acquisitions) > 1 and not self._combination_error
-        self.combine_check.setChecked(mode == "combine" or compatible_batch)
-        self.combine_check.setVisible(mode == "import")
+        self.combine_check.setChecked(mode == "combine")
+        self.combine_check.setVisible(mode == "import" and len(acquisitions) > 1)
         self.combine_check.setEnabled(not self._combination_error)
         self.combine_check.setToolTip(self._combination_error)
         layout.addWidget(self.combine_check)

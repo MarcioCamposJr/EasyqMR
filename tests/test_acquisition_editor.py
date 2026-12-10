@@ -214,20 +214,30 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
     paths = []
-    for i in range(2):
-        path = tmp_path / f"echo-{i}.nii.gz"
+    for i, extension in enumerate((".nii", ".nii.gz")):
+        path = tmp_path / f"echo-{i}{extension}"
         image = nib.Nifti1Image(series.data[..., i], series.affine)
         image.header.set_xyzt_units("mm")
         nib.save(image, path)
         paths.append(str(path))
-    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *args, **kwargs: (paths, ""))
+
+    def select_files(parent, title, directory, file_filter):
+        assert parent is desktop_window
+        assert file_filter == "NIfTI (*.nii *.nii.gz)"
+        return paths, file_filter
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", select_files)
 
     def review(dialog):
-        assert dialog.mode == "import" and dialog.combine
-        assert dialog.image_list.count() == 2
-        dialog.combine_check.setChecked(combine)
-        for index, rows in enumerate(dialog.drafts):
-            rows[0]["EchoTime"] = float(series.echo_times_ms[index])
+        assert dialog.mode == "import" and not dialog.combine
+        assert dialog.observation_order == [(0, 0), (1, 0)]
+        assert not dialog.combine_check.isHidden()
+        assert dialog.combine_check.isEnabled()
+        if combine:
+            dialog.combine_check.click()
+        for index, echo_time in enumerate(series.echo_times_ms[:2]):
+            dialog.image_list.setCurrentRow(index)
+            set_field(dialog, "EchoTime", echo_time)
         dialog.accept()
         return QDialog.DialogCode.Accepted
 

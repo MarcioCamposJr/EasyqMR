@@ -84,14 +84,15 @@ def test_existing_flat_images_can_be_organized_from_the_current_selection(
     assert all(window.workspace.project.get(key).revision == 1 for key in browser.object_ids())
 
 
-def test_compatible_multi_file_import_defaults_to_a_shared_roi_set(qt_app, series):
+def test_compatible_multi_file_import_defaults_to_a_named_group(qt_app, series):
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
     acquisitions = [Acquisition(series.data[..., i], series.affine) for i in range(2)]
     dialog = AcquisitionEditor(
         acquisitions, ["training05_01_t2.nii.gz", "training05_02_t2.nii.gz"], mode="import"
     )
-    assert dialog.combine
+    assert not dialog.combine
+    assert dialog.name_label.text() == "Import group name"
     assert dialog.name_edit.text() == "training05"
     dialog.close()
 

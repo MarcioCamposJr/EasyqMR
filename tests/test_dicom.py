@@ -58,6 +58,33 @@ def test_dicom_geometry_scaling_and_t2(dicom_directory):
     assert "PRIVATE" not in str(result.report)
 
 
+def test_dicom_import_uses_folder_selection_and_reviews_echo_times(
+    desktop_window, dicom_directory, monkeypatch
+):
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    from test_workflows import wait_task
+
+    from easyqmr.ui.acquisition_editor import AcquisitionEditor
+
+    monkeypatch.setattr(
+        QFileDialog, "getExistingDirectory", lambda parent, title: str(dicom_directory)
+    )
+
+    def review(dialog):
+        assert dialog.mode == "import" and not dialog.combine
+        assert dialog.combine_check.isHidden()
+        assert dialog.fields["EchoTime"].text() == "10"
+        dialog.accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(AcquisitionEditor, "exec", review)
+    desktop_window.import_dicom_action.trigger()
+    wait_task(desktop_window)
+    np.testing.assert_array_equal(
+        desktop_window.workspace.acquisition.parameters["EchoTime"], [10, 30, 60, 90]
+    )
+
+
 @pytest.mark.parametrize(
     "change,match",
     [

@@ -326,7 +326,6 @@ class MainWindow(QMainWindow):
             "Import NIfTI datasets",
             "",
             "NIfTI (*.nii *.nii.gz)",
-            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not paths:
             return
@@ -342,9 +341,7 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             return
         path = QFileDialog.getExistingDirectory(
-            self,
-            "Select a folder containing classic DICOM MR series",
-            options=QFileDialog.Option.DontUseNativeDialog,
+            self, "Select a folder containing classic DICOM MR series"
         )
         if path:
             self._start_task(
