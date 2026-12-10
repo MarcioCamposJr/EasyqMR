@@ -32,12 +32,7 @@ Follow these steps to get started with EasyqMR:
    cd EasyqMR
    ```
 
-2. Install the required dependencies:
+2. Install the desktop dependencies and launch EasyqMR with uv:
    ```bash
-   pip install -r requirements.txt
-   ```
-
-3. Run EasyqMR by executing the following command:
-```bash
-   python easyqmr.py
+   uv run --extra desktop easyqmr
    ```
