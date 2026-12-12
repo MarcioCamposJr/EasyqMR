@@ -49,17 +49,12 @@ class ProjectActions:
         self.dirty |= changed
         view = self.window.view
         view.layout_combo.setVisible(self.state.stage != "preparation")
-        view.input_browser.populate(self.state.project, self.state.stage, "inputs")
-        view.output_browser.populate(self.state.project, self.state.stage, "outputs")
+        view.input_browser.populate(self.state.project)
+        view.output_browser.populate(self.state.project)
+        if self.state.stage != "preparation":
+            view.reference_browser.populate(self.state.project)
         if changed and self.state.stage == "preparation" and self.state.mask_id:
             view.output_browser.select_object(self.state.mask_id)
-        view.output_dock.setWindowTitle(
-            {
-                "preparation": "Outputs · Prepared images / Segmentations",
-                "quantification": "Outputs · Parametric maps",
-                "analysis": "Outputs · Results",
-            }[self.state.stage]
-        )
         self.window._update_controls()
 
     def show_history(self):
@@ -74,23 +69,20 @@ class ProjectActions:
         stage = ("preparation", "quantification", "analysis")[index]
         self.state.stage = stage
         view = self.window.view
+        view.set_sidebar_stage(index)
         if stage != "preparation" and view.source_view.mode == "rectangle":
             self.window.set_interaction_mode("cursor")
-        view.import_panel.setVisible(stage == "preparation")
-        view.inputs_heading.setVisible(stage == "preparation")
-        view.acquisition_dock.setWindowTitle(
-            {
-                "preparation": "Project",
-                "quantification": "Masks and images",
-                "analysis": "Maps and regions",
-            }[stage]
-        )
-        view.data_tabs.setVisible(stage == "preparation")
-        view.mask_controls.setVisible(stage == "quantification")
         model_index = view.inspection_tabs.indexOf(view.parameter_panel)
         view.inspection_tabs.setTabVisible(model_index, stage == "quantification")
+        reference_index = view.inspection_tabs.indexOf(view.reference_tab)
+        view.inspection_tabs.setTabText(
+            reference_index, "Regions and images" if stage == "analysis" else "Reference images"
+        )
+        view.reference_browser.role = "regions" if stage == "analysis" else "datasets"
         if stage == "quantification":
             view.inspection_tabs.setCurrentWidget(view.parameter_panel)
+        elif stage == "analysis":
+            view.inspection_tabs.setCurrentWidget(view.reference_tab)
         view.inspection_stack.setCurrentWidget(
             view.preparation_tabs if stage == "preparation" else view.inspection_tabs
         )
@@ -98,9 +90,12 @@ class ProjectActions:
             "Preparation tools" if stage == "preparation" else "Quantitative inspection"
         )
         view.analysis_tools.setVisible(stage == "analysis")
-        view.analyze_button.setVisible(stage == "analysis")
         self.refresh()
-        if stage == "quantification" and self.state.mask_id is not None:
+        if (
+            stage == "quantification"
+            and self.state.mask_id is not None
+            and not view.input_browser.selectedItems()
+        ):
             view.input_browser.select_object(self.state.mask_id)
         self.window.render()
 
@@ -250,9 +245,9 @@ class ProjectActions:
             if action in (create, rename_group):
                 browser.setCurrentItem(item)
                 if action == create:
-                    self.combine_selected()
+                    self.combine_selected(browser=browser)
                 else:
-                    self.organize_selected(name=item.text(0))
+                    self.organize_selected(name=item.text(0), browser=browser)
             return
         if not object_id:
             return
@@ -268,22 +263,22 @@ class ProjectActions:
         if node.kind == ObjectKind.DATASET:
             menu.addSeparator()
             combine = menu.addAction("Create image set from selection…")
-            combine.setEnabled(len(self.selected_dataset_ids()) >= 2)
+            combine.setEnabled(len(self.selected_dataset_ids(browser)) >= 2)
             organize = menu.addAction("Organize selected images…")
             organize.setEnabled(
                 all(
                     self.state.project.get(key).payload.observation_count == 1
                     and "SourceDatasets" not in self.state.project.get(key).payload.metadata
-                    for key in self.selected_dataset_ids()
+                    for key in self.selected_dataset_ids(browser)
                 )
             )
         action = menu.exec(browser.viewport().mapToGlobal(position))
         try:
             if organize is not None and action == organize:
-                self.organize_selected()
+                self.organize_selected(browser=browser)
                 return
             if combine is not None and action == combine:
-                self.combine_selected()
+                self.combine_selected(browser=browser)
                 return
             if action == rename:
                 name, accepted = QInputDialog.getText(
@@ -480,17 +475,19 @@ class ProjectActions:
             self.window.display_dataset()
             self.refresh(changed=True)
 
-    def selected_dataset_ids(self):
+    def selected_dataset_ids(self, browser=None):
+        if browser is None:
+            browser = self.window.view.dataset_browser
         return [
             key
-            for key in self.window.view.input_browser.object_ids()
+            for key in browser.object_ids()
             if self.state.project.get(key).kind == ObjectKind.DATASET
         ]
 
-    def organize_selected(self, *, name=None):
+    def organize_selected(self, *, name=None, browser=None):
         if self.window.task is not None:
             return
-        ids = self.selected_dataset_ids()
+        ids = self.selected_dataset_ids(browser)
         if not ids:
             return
         labels = [self.state.project.get(key).name for key in ids]
@@ -508,7 +505,7 @@ class ProjectActions:
         node = nodes[-1] if isinstance(nodes, list) else nodes
         self.state.activate_dataset(node.id)
         self.window.display_dataset()
-        self.window.view.input_browser.select_object(node.id)
+        self.window.view.dataset_browser.select_object(node.id)
         self.refresh(changed=True)
 
     def review_import(self, items):
@@ -541,14 +538,12 @@ class ProjectActions:
             "Importing reviewed datasets…",
         )
 
-    def combine_selected(self):
+    def combine_selected(self, *, browser=None):
         if self.window.task is not None:
             return
-        ids = self.selected_dataset_ids()
+        ids = self.selected_dataset_ids(browser)
         if len(ids) < 2:
-            self.window._show_error(
-                "Select two or more image datasets in Inputs with Ctrl or Shift."
-            )
+            self.window._show_error("Select two or more image datasets with Ctrl or Shift.")
             return
         nodes = [self.state.project.get(key, ObjectKind.DATASET) for key in ids]
         dialog = AcquisitionEditor(
@@ -576,10 +571,16 @@ class ProjectActions:
     def analyze(self):
         if self.window.task is not None:
             return
-        ids = self.window.view.input_browser.object_ids()
-        maps = [key for key in ids if self.state.project.get(key).kind == ObjectKind.MAP]
+        view = self.window.view
+        maps = [
+            key
+            for key in view.input_browser.object_ids()
+            if self.state.project.get(key).kind == ObjectKind.MAP
+        ]
         regions = [
-            key for key in ids if self.state.project.get(key).kind == ObjectKind.SEGMENTATION
+            key
+            for key in view.reference_browser.object_ids()
+            if self.state.project.get(key).kind == ObjectKind.SEGMENTATION
         ]
         if not maps and self.state.map_id:
             maps = [self.state.map_id]
@@ -757,7 +758,7 @@ class ProjectActions:
 
     def adopt(self, project, path=None):
         self.window.cancel_segmentation_preview()
-        for browser in (self.window.view.input_browser, self.window.view.output_browser):
+        for browser in (*self.window.view.side_browsers, self.window.view.reference_browser):
             browser.blockSignals(True)
             browser.clearSelection()
             browser.setCurrentItem(None)

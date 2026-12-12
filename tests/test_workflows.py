@@ -37,16 +37,19 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     project = window.workspace.project
     assert len(project.items(ObjectKind.SEGMENTATION)) == 1
     assert np.count_nonzero(window.workspace.mask) == 6
+    prepared = window.view.output_browser
+    selected_mask = prepared.currentItem()
     preview_size = window.view.output_browser.iconSize()
     window.view.workspace_tabs.setCurrentIndex(1)
     assert window.workspace.mask_id == mask_id
     browser = window.view.input_browser
+    assert browser is prepared
     masks = browser.topLevelItem(0)
     mask = masks.child(0)
-    assert masks.text(0) == "Masks"
+    assert masks.text(0) == "Segmentations"
     assert browser.iconSize() == preview_size
     assert mask.data(0, Qt.ItemDataRole.UserRole) == mask_id
-    assert browser.currentItem() is mask
+    assert browser.currentItem() is mask is selected_mask
     window.view.clear_mask_button.click()
     assert window.workspace.mask_id is None
     assert browser.currentItem() is None
@@ -140,27 +143,34 @@ def test_analysis_multiselection_keeps_map_visible_and_uses_selected_region(desk
     mask = np.zeros(series.shape, dtype=bool)
     mask[0, :, :] = True
     region = project.add_segmentation(window.workspace.dataset_id, mask, "Selected region")
+    window.view.workspace_tabs.setCurrentIndex(1)
     window._analysis_ready(analyze(series))
-    window.view.workspace_tabs.setCurrentIndex(2)
+    maps = window.view.output_browser
+    map_ids = [node.id for node in project.maps_for_run(window.workspace.run_id)[:2]]
+    run_item = maps.topLevelItem(0)
+    flags = QItemSelectionModel.SelectionFlag
+    maps.setCurrentItem(run_item.child(0), 0, flags.ClearAndSelect)
+    maps.setCurrentItem(run_item.child(1), 0, flags.Select)
     map_id = window.workspace.map_id
-    browser = window.view.input_browser
-    items = {}
-    iterator = QTreeWidgetItemIterator(browser)
+    window.view.workspace_tabs.setCurrentIndex(2)
+    assert window.view.input_browser is maps
+    assert set(maps.object_ids()) == set(map_ids)
+    regions = window.view.reference_browser
+    iterator = QTreeWidgetItemIterator(regions)
     while iterator.value():
         item = iterator.value()
-        items[item.data(0, Qt.ItemDataRole.UserRole)] = item
+        if item.data(0, Qt.ItemDataRole.UserRole) == region.id:
+            regions.setCurrentItem(item, 0, flags.ClearAndSelect)
+            break
         iterator += 1
-    flags = QItemSelectionModel.SelectionFlag
-    browser.setCurrentItem(items[map_id], 0, flags.ClearAndSelect)
-    browser.setCurrentItem(items[region.id], 0, flags.Select)
     assert window.workspace.map_id == map_id
-    assert set(browser.object_ids()) == {map_id, region.id}
+    assert regions.object_ids() == [region.id]
     assert window.view.analyze_button.isEnabled()
     window.view.analyze_button.click()
     wait_task(window)
-    row = project.items(ObjectKind.RESULT)[0].payload.rows[0]
-    assert row["region"] == "Selected region"
-    assert row["valid_voxels"] == 6
+    rows = project.items(ObjectKind.RESULT)[0].payload.rows
+    assert len(rows) == 2
+    assert all(row["region"] == "Selected region" and row["valid_voxels"] == 6 for row in rows)
 
 
 def test_new_project_clears_prior_images_and_regional_results(desktop_window, series):

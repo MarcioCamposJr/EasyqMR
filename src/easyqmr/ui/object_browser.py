@@ -5,7 +5,6 @@ from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHeaderView,
     QTreeWidget,
     QTreeWidgetItem,
     QTreeWidgetItemIterator,
@@ -69,10 +68,13 @@ def thumbnail(node, size=36, *, observation=0):
 
 
 class ObjectBrowser(QTreeWidget):
-    def __init__(self):
+    def __init__(self, role):
         super().__init__()
+        self.role = role
         self.setHeaderLabels(["Object", "State"])
-        self.setColumnWidth(0, 175)
+        self.setColumnWidth(0, {"prepared": 260, "datasets": 210}.get(role, 175))
+        size = 72 if role == "prepared" else 16
+        self.setIconSize(QSize(size, size))
         self.setRootIsDecorated(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -107,12 +109,11 @@ class ObjectBrowser(QTreeWidget):
                 return
             iterator += 1
 
-    def populate(self, project, stage, side):
+    def populate(self, project):
         states = {node.id: project.is_stale(node.id) for node in project.objects.values()}
         signature = (
             id(project),
-            stage,
-            side,
+            self.role,
             tuple(
                 (
                     node.id,
@@ -130,18 +131,7 @@ class ObjectBrowser(QTreeWidget):
         if signature == self._signature:
             return
         self._signature = signature
-        large_previews = stage == "preparation" and side == "outputs"
-        mask_previews = stage == "quantification" and side == "inputs"
-        self.setIconSize(QSize(72, 72) if large_previews or mask_previews else QSize(16, 16))
-        header = self.header()
-        header.setStretchLastSection(not mask_previews)
-        if mask_previews:
-            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-            header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        else:
-            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-            self.setColumnWidth(0, 260 if large_previews else 210 if side == "inputs" else 175)
-        small_preview = 16 if mask_previews else 36
+        large_previews = self.role == "prepared"
         selected = {
             (
                 item.data(0, Qt.ItemDataRole.UserRole) or item.data(0, IMPORT_GROUP_ROLE),
@@ -170,12 +160,9 @@ class ObjectBrowser(QTreeWidget):
                 name += "\n" + node.payload.location_label
             item = QTreeWidgetItem(parent, [name, "Outdated" if stale else "Ready"])
             item.setData(0, Qt.ItemDataRole.UserRole, node.id)
-            large_preview = large_previews or (
-                mask_previews and node.kind == ObjectKind.SEGMENTATION
-            )
-            item.setIcon(0, thumbnail(node, 72 if large_preview else small_preview))
-            if large_preview:
-                item.setSizeHint(0, QSize(260 if large_previews else 0, 84))
+            item.setIcon(0, thumbnail(node, 72 if large_previews else 36))
+            if large_previews:
+                item.setSizeHint(0, QSize(0, 84))
             item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
             if node.kind == ObjectKind.SEGMENTATION:
                 source = project.get(node.parents[0].id).name if node.parents else "Unknown source"
@@ -216,7 +203,7 @@ class ObjectBrowser(QTreeWidget):
                         child = QTreeWidgetItem(parent, [caption])
                         child.setData(0, Qt.ItemDataRole.UserRole, node.id)
                         child.setData(0, OBSERVATION_ROLE, observation)
-                        child.setIcon(0, thumbnail(node, small_preview, observation=observation))
+                        child.setIcon(0, thumbnail(node, observation=observation))
                         source = (
                             sources[observation].get("label", "")
                             if observation < len(sources)
@@ -254,40 +241,35 @@ class ObjectBrowser(QTreeWidget):
                 for folder in batches.values():
                     folder.setText(1, f"{folder.childCount()} images")
 
-        if side == "outputs" and stage == "quantification":
+        if self.role == "maps":
+            shown_maps = set()
             for run in project.items(ObjectKind.FIT):
                 parent = add_node(self, run)
                 for node in project.maps_for_run(run.id):
                     add_node(parent, node)
+                    shown_maps.add(node.id)
+            for node in project.items(ObjectKind.MAP):
+                if node.id not in shown_maps:
+                    add_node(self, node)
         else:
-            kinds = {
-                ("preparation", "inputs"): [(ObjectKind.DATASET, "Image datasets")],
-                ("preparation", "outputs"): [(ObjectKind.SEGMENTATION, "Segmentations")],
-                ("quantification", "inputs"): [
-                    (ObjectKind.SEGMENTATION, "Masks"),
-                    (ObjectKind.DATASET, "Image datasets"),
-                ],
-                ("analysis", "inputs"): [
-                    (ObjectKind.MAP, "Parametric maps"),
-                    (ObjectKind.SEGMENTATION, "Segmentations"),
-                    (ObjectKind.DATASET, "Reference images"),
-                ],
-                ("analysis", "outputs"): [(ObjectKind.RESULT, "Analysis results")],
-            }[stage, side]
-            for kind, title in kinds:
-                if kind == ObjectKind.DATASET:
-                    add_datasets()
-                    continue
-                if stage == "preparation" and side == "outputs":
-                    prepared = [
-                        node
-                        for node in dataset_roots(project)
-                        if node.payload.metadata.get("ProcessingHistory")
-                    ]
-                    if prepared:
-                        group = QTreeWidgetItem(self, ["Prepared images"])
-                        for node in prepared:
-                            add_node(group, node)
+            if self.role == "prepared":
+                prepared = [
+                    node
+                    for node in dataset_roots(project)
+                    if node.payload.metadata.get("ProcessingHistory")
+                ]
+                if prepared:
+                    group = QTreeWidgetItem(self, ["Prepared images"])
+                    for node in prepared:
+                        add_node(group, node)
+            if self.role in ("datasets", "regions"):
+                add_datasets()
+            if self.role in ("prepared", "regions", "results"):
+                kind, title = (
+                    (ObjectKind.RESULT, "Analysis results")
+                    if self.role == "results"
+                    else (ObjectKind.SEGMENTATION, "Segmentations")
+                )
                 group = QTreeWidgetItem(self, [title])
                 for node in project.items(kind):
                     add_node(group, node)

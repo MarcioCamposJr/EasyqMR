@@ -4,6 +4,7 @@ from easyqmr.application.project import ObjectKind
 
 
 def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series, qt_app):
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QLabel
 
     window = desktop_window
@@ -21,7 +22,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     model_index = view.inspection_tabs.indexOf(view.parameter_panel)
     assert view.inspection_tabs.tabText(model_index) == "Model"
     assert not view.inspection_tabs.isTabVisible(model_index)
-    assert view.mask_controls.isHidden()
+    assert not view.clear_mask_button.isVisible()
     scroll = view.acquisition_dock.widget()
     notice = next(
         label
@@ -36,27 +37,53 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     layout = view.import_panel.parentWidget().layout()
     assert layout.indexOf(view.import_panel) < layout.indexOf(view.inputs_heading)
     assert layout.indexOf(view.inputs_heading) < layout.indexOf(view.input_browser)
+    left = Qt.DockWidgetArea.LeftDockWidgetArea
+    right = Qt.DockWidgetArea.RightDockWidgetArea
+    prepared = view.output_dock
+    prepared_title = prepared.windowTitle()
+    prepared_width = prepared.width()
+    assert window.dockWidgetArea(prepared) == right
     view.workspace_tabs.setCurrentIndex(1)
+    qt_app.processEvents()
+    assert view.input_dock is prepared
+    assert view.input_browser is prepared.widget()
+    assert window.dockWidgetArea(prepared) == left
+    assert prepared.windowTitle() == prepared_title
+    assert prepared.width() == prepared_width
     assert view.inspection_stack.currentWidget() is view.inspection_tabs
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
-    assert view.data_tabs.isHidden()
-    assert view.mask_controls.isVisible()
-    assert view.acquisition_dock.windowTitle() == "Masks and images"
+    assert not view.data_tabs.isVisible()
+    assert view.clear_mask_button.isVisible()
     assert view.inspection_tabs.currentWidget() is view.parameter_panel
-    assert view.import_panel.isHidden()
-    assert view.inputs_heading.isHidden()
-    assert not view.input_browser.isHidden()
+    assert not view.import_panel.isVisible()
+    assert not view.inputs_heading.isVisible()
+    assert view.input_browser.isVisible()
+    maps = view.output_dock
+    maps_title = maps.windowTitle()
+    maps_width = maps.width()
+    assert window.dockWidgetArea(maps) == right
     view.workspace_tabs.setCurrentIndex(2)
-    assert view.data_tabs.isHidden()
-    assert view.mask_controls.isHidden()
+    qt_app.processEvents()
+    assert view.input_dock is maps
+    assert view.input_browser is maps.widget()
+    assert window.dockWidgetArea(maps) == left
+    assert maps.windowTitle() == maps_title
+    assert maps.width() == maps_width
+    assert prepared.isHidden()
+    assert not prepared.toggleViewAction().isVisible()
+    assert maps.toggleViewAction().isVisible()
+    assert not view.data_tabs.isVisible()
+    assert not view.clear_mask_button.isVisible()
     assert not view.inspection_tabs.isTabVisible(model_index)
-    assert view.import_panel.isHidden()
-    assert view.inputs_heading.isHidden()
-    assert not view.input_browser.isHidden()
+    assert view.inspection_tabs.currentWidget() is view.reference_tab
+    assert view.reference_browser.isVisible()
+    assert view.analyze_button.isVisible()
     view.workspace_tabs.setCurrentIndex(0)
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert view.data_tabs.isVisible()
-    assert not view.import_panel.isHidden()
+    assert view.import_panel.isVisible()
+    assert view.output_dock is prepared
+    assert window.dockWidgetArea(prepared) == right
 
 
 def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt_app, monkeypatch):

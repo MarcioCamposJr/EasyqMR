@@ -107,9 +107,9 @@ class MainWindow(QMainWindow):
             )
         )
         display = self.menuBar().addMenu("View")
-        display.addAction(self.view.acquisition_dock.toggleViewAction())
+        for dock in self.view.side_docks:
+            display.addAction(dock.toggleViewAction())
         display.addAction(self.view.inspection_dock.toggleViewAction())
-        display.addAction(self.view.output_dock.toggleViewAction())
         history = display.addAction("Processing history…")
         history.triggered.connect(self.project_actions.show_history)
 
@@ -216,6 +216,7 @@ class MainWindow(QMainWindow):
             self.import_map_action,
             self.view.input_browser,
             self.view.output_browser,
+            self.view.reference_browser,
             self.view.workspace_tabs,
             self.view.protocol_button,
         ]:
@@ -499,7 +500,7 @@ class MainWindow(QMainWindow):
         self.view.metric_labels[1].setText("—")
         self.view.metric_labels[2].setText("—")
         self.view.report_view.setPlainText(
-            "No active fitting result. Previous executions remain available in Outputs."
+            "No active fitting result. Previous fits are available in Parametric maps."
         )
         self._update_controls()
         self.render()
@@ -612,7 +613,7 @@ class MainWindow(QMainWindow):
         stale = self.workspace.project.is_stale(self.workspace.run_id)
         self.statusBar().showMessage(
             f"{'Outdated inputs' if stale else 'Analysis complete'} · {valid:,} valid voxels. "
-            "Results preserved in Outputs."
+            "Results available in Parametric maps."
         )
         self.project_actions.refresh(changed=publish)
         self.render()
@@ -652,7 +653,7 @@ class MainWindow(QMainWindow):
             self.workspace.stage == "quantification" and self.workspace.mask_id is not None
         )
         if self.workspace.dataset_id is not None and not mask_selected:
-            self.view.input_browser.select_object(self.workspace.dataset_id, observation=index)
+            self.view.dataset_browser.select_object(self.workspace.dataset_id, observation=index)
 
     def render(self):
         self.project_actions.update_viewers()

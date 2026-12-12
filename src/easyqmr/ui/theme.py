@@ -46,6 +46,12 @@ QLabel#fittedLegend { color: #5ec7b8; padding-left: 12px; }
 QDockWidget { font-size: 12px; font-weight: 600; }
 QDockWidget::title { background: #2a2d32; padding: 7px 10px; }
 QDockWidget::close-button, QDockWidget::float-button { padding: 3px; }
+QDockWidget[workflowSidebar="true"]::title { border: 1px solid #59616c; border-bottom: none; }
+QDockWidget[workflowSidebar="true"] > QAbstractScrollArea {
+    border: 1px solid #59616c; border-top: none;
+}
+QDockWidget#preparedDock::title, QDockWidget#preparedDock > QTreeWidget { border-color: #768c81; }
+QDockWidget#mapsDock::title, QDockWidget#mapsDock > QTreeWidget { border-color: #89819b; }
 QWidget#dockContent { background: #24272b; }
 QPushButton, QToolButton {
     background: #30343a; border: 1px solid #41464e; border-radius: 3px;

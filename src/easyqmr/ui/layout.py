@@ -166,7 +166,14 @@ class WorkspaceView(QWidget):
         layout.addWidget(self.orientation_label)
         self._build_acquisition_dock(controller)
         self._build_inspection_dock(controller)
-        self._build_output_dock(controller)
+        sidebars = (
+            self._object_dock("Prepared images and masks", "preparedDock", "prepared"),
+            self._object_dock("Parametric maps", "mapsDock", "maps"),
+            self._object_dock("Analysis results", "resultsDock", "results"),
+        )
+        self.side_docks = (self.acquisition_dock, *(dock for dock, _ in sidebars))
+        self.side_browsers = (self.project_browser, *(browser for _, browser in sidebars))
+        self.set_sidebar_stage(0)
 
     @staticmethod
     def _image_tool(name, description):
@@ -181,11 +188,7 @@ class WorkspaceView(QWidget):
         return button
 
     def _build_acquisition_dock(self, controller):
-        self.acquisition_dock = QDockWidget("Project", controller)
-        self.acquisition_dock.setObjectName("acquisitionDock")
-        self.acquisition_dock.setAllowedAreas(
-            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
-        )
+        self.acquisition_dock = self._sidebar("Project", "acquisitionDock")
         content = QWidget()
         content.setObjectName("dockContent")
         content.setMinimumWidth(255)
@@ -200,17 +203,10 @@ class WorkspaceView(QWidget):
         self.source_label.setWordWrap(True)
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.source_label)
-        self.input_browser = ObjectBrowser()
-        self.input_browser.currentItemChanged.connect(
-            lambda *_: controller.project_actions.selected(self.input_browser)
-        )
-        self.input_browser.itemSelectionChanged.connect(controller._update_controls)
-        self.input_browser.customContextMenuRequested.connect(
-            lambda point: controller.project_actions.context_menu(self.input_browser, point)
-        )
-        self.input_browser.setMinimumHeight(self.input_browser.minimumSizeHint().height())
-        self.input_browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        layout.addWidget(self.input_browser, 2)
+        self.project_browser = self._object_browser("datasets")
+        self.project_browser.setMinimumHeight(self.project_browser.minimumSizeHint().height())
+        self.project_browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        layout.addWidget(self.project_browser, 2)
         self.data_tabs = QTabWidget()
         data_tab = QWidget()
         data_layout = QVBoxLayout(data_tab)
@@ -235,45 +231,6 @@ class WorkspaceView(QWidget):
         data_layout.addWidget(self.combine_button)
         self.data_tabs.addTab(data_tab, "Data")
         layout.addWidget(self.data_tabs)
-
-        self.mask_controls = QWidget()
-        mask_layout = QVBoxLayout(self.mask_controls)
-        mask_layout.setContentsMargins(0, 0, 0, 0)
-        self.mask_label = label("Region: full volume", "muted")
-        self.mask_label.setWordWrap(True)
-        self.mask_label.setTextFormat(Qt.TextFormat.PlainText)
-        mask_layout.addWidget(self.mask_label)
-        self.clear_mask_button = QPushButton("Use full volume")
-        self.clear_mask_button.clicked.connect(controller.clear_mask)
-        mask_layout.addWidget(self.clear_mask_button)
-        layout.addWidget(self.mask_controls)
-        self.analysis_tools = QWidget()
-        analysis_layout = QVBoxLayout(self.analysis_tools)
-        analysis_layout.setContentsMargins(0, 4, 0, 4)
-        note = label(
-            "Select maps and regions above. With no ROI selected, "
-            "analysis uses the full valid volume.",
-            "muted",
-        )
-        note.setWordWrap(True)
-        analysis_layout.addWidget(note)
-        self.analyze_button = QPushButton("Compute ROI statistics")
-        self.analyze_button.clicked.connect(lambda: controller.project_actions.analyze())
-        self.export_statistics_button = QPushButton("Export statistics CSV…")
-        self.export_statistics_button.clicked.connect(
-            lambda: controller.project_actions.export_statistics()
-        )
-        for button in (self.analyze_button, self.export_statistics_button):
-            analysis_layout.addWidget(button)
-        layout.addWidget(self.analysis_tools)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setTextVisible(False)
-        layout.addWidget(self.progress)
-        self.cancel_button = QPushButton("Cancel processing")
-        self.cancel_button.clicked.connect(controller.cancel_task)
-        self.cancel_button.hide()
-        layout.addWidget(self.cancel_button)
         note = label("Research software. Clinical validation pending.", "muted")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -283,7 +240,16 @@ class WorkspaceView(QWidget):
         scroll.setMinimumWidth(content.minimumWidth() + scrollbar_width)
         scroll.setWidget(content)
         self.acquisition_dock.setWidget(scroll)
-        controller.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.acquisition_dock)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedWidth(120)
+        controller.statusBar().addPermanentWidget(self.progress)
+        self.cancel_button = QPushButton("Cancel processing")
+        self.cancel_button.clicked.connect(controller.cancel_task)
+        controller.statusBar().addPermanentWidget(self.cancel_button)
+        self.cancel_button.hide()
 
     def add_import_actions(self, project, dicom, nifti):
         layout = QGridLayout(self.import_panel)
@@ -381,6 +347,15 @@ class WorkspaceView(QWidget):
         self.run_button.clicked.connect(controller.run_analysis)
         actions.addWidget(self.run_button)
         layout.addLayout(actions)
+        self.mask_label = label("Region: full volume", "muted")
+        self.mask_label.setWordWrap(True)
+        self.mask_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.clear_mask_button = QPushButton("Use full volume")
+        self.clear_mask_button.clicked.connect(controller.clear_mask)
+        region = QHBoxLayout()
+        region.addWidget(self.mask_label, 1)
+        region.addWidget(self.clear_mask_button)
+        layout.addLayout(region)
         layout.addStretch()
 
     def _build_inspection_dock(self, controller):
@@ -390,6 +365,7 @@ class WorkspaceView(QWidget):
         self.inspection_tabs = tabs
         self._build_model_panel(controller)
         tabs.addTab(self.parameter_panel, "Model")
+        self._build_reference_tab(controller)
         self.decay_view = DecayViewer()
         self.decay_view.observation_selected.connect(
             lambda index: self.echo_combo.setCurrentIndex(index)
@@ -438,26 +414,93 @@ class WorkspaceView(QWidget):
         self.inspection_dock.setWidget(self.inspection_stack)
         controller.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.inspection_dock)
         controller.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
-        controller.resizeDocks([self.acquisition_dock], [285], Qt.Orientation.Horizontal)
+        controller.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
         controller.resizeDocks([self.inspection_dock], [310], Qt.Orientation.Vertical)
 
-    def _build_output_dock(self, controller):
-        self.output_dock = QDockWidget("Outputs · Segmentations", controller)
-        self.output_dock.setObjectName("outputDock")
-        self.output_browser = ObjectBrowser()
-        self.output_browser.currentItemChanged.connect(
-            lambda *_: controller.project_actions.selected(self.output_browser)
+    def _build_reference_tab(self, controller):
+        self.reference_tab = QWidget()
+        layout = QVBoxLayout(self.reference_tab)
+        self.reference_browser = self._object_browser("datasets")
+        layout.addWidget(self.reference_browser)
+        self.analysis_tools = QWidget()
+        tools_layout = QHBoxLayout(self.analysis_tools)
+        tools_layout.setContentsMargins(0, 0, 0, 0)
+        note = label(
+            "Select maps on the left and regions above. With no region selected, "
+            "analysis uses the full valid volume.",
+            "muted",
         )
-        self.output_browser.itemClicked.connect(
-            lambda *_: controller.project_actions.selected(self.output_browser)
+        note.setWordWrap(True)
+        tools_layout.addWidget(note, 1)
+        self.analyze_button = QPushButton("Compute ROI statistics")
+        self.analyze_button.clicked.connect(lambda: controller.project_actions.analyze())
+        self.export_statistics_button = QPushButton("Export statistics CSV…")
+        self.export_statistics_button.clicked.connect(
+            lambda: controller.project_actions.export_statistics()
         )
-        self.output_browser.customContextMenuRequested.connect(
-            lambda point: controller.project_actions.context_menu(self.output_browser, point)
+        tools_layout.addWidget(self.analyze_button)
+        tools_layout.addWidget(self.export_statistics_button)
+        layout.addWidget(self.analysis_tools)
+        self.inspection_tabs.addTab(self.reference_tab, "Reference images")
+
+    def _sidebar(self, title, name):
+        dock = QDockWidget(title, self.controller)
+        dock.setObjectName(name)
+        dock.setProperty("workflowSidebar", True)
+        dock.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
-        self.output_dock.setWidget(self.output_browser)
-        controller.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.output_dock)
-        controller.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
-        controller.resizeDocks([self.output_dock], [340], Qt.Orientation.Horizontal)
+        return dock
+
+    def _object_browser(self, role):
+        browser = ObjectBrowser(role)
+        browser.currentItemChanged.connect(
+            lambda *_: self.controller.project_actions.selected(browser)
+        )
+        browser.itemSelectionChanged.connect(self.controller._update_controls)
+        browser.customContextMenuRequested.connect(
+            lambda point: self.controller.project_actions.context_menu(browser, point)
+        )
+        return browser
+
+    def _object_dock(self, title, name, role):
+        dock = self._sidebar(title, name)
+        browser = self._object_browser(role)
+        browser.itemClicked.connect(lambda *_: self.controller.project_actions.selected(browser))
+        dock.setWidget(browser)
+        return dock, browser
+
+    def set_sidebar_stage(self, index):
+        docks = self.side_docks[index : index + 2]
+        if getattr(self, "input_dock", None) is docks[0]:
+            return
+        self.input_dock, self.output_dock = docks
+        self.input_browser, self.output_browser = self.side_browsers[index : index + 2]
+        default_widths = (285 if index == 0 else 340, 340)
+        widths = [
+            dock.width() if dock.isVisible() and not dock.isFloating() else width
+            for dock, width in zip(docks, default_widths, strict=True)
+        ]
+        for dock in self.side_docks:
+            dock.toggleViewAction().setVisible(dock in docks)
+            if dock not in docks:
+                dock.hide()
+        for dock, area in zip(
+            docks,
+            (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea),
+            strict=True,
+        ):
+            if dock.isFloating():
+                dock.setFloating(False)
+            self.controller.addDockWidget(area, dock)
+            dock.show()
+        self.controller.resizeDocks(docks, widths, Qt.Orientation.Horizontal)
+
+    @property
+    def dataset_browser(self):
+        if self.input_browser is self.project_browser:
+            return self.project_browser
+        return self.reference_browser
 
     def _number(self, minimum, maximum, value, suffix, decimals):
         widget = QDoubleSpinBox()

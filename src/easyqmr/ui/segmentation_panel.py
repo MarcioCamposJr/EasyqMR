@@ -234,7 +234,9 @@ class SegmentationPanel(QWidget):
             self.effect_group.setExclusive(True)
             self.current_effect = None
             self.effect_title.setText("Choose a segmentation tool")
-            self.description.setText("Create a new segment or select one in Outputs to refine it.")
+            self.description.setText(
+                "Create a segment or select one in Prepared images and masks to refine it."
+            )
             self.options.setCurrentIndex(0)
             self.scope_options.hide()
             self.preview_toggle.hide()
