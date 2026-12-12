@@ -85,6 +85,8 @@ QToolButton#projectImport:pressed { background: #263341; }
 QToolButton#projectImport:disabled {
     background: #282b30; color: #737b85; border-color: #34383e;
 }
+QPushButton#projectAction { text-align: left; }
+QFrame#projectDivider { color: #41464e; }
 QWidget#preparationTools { background: #23262a; }
 QToolButton#imageTool { background: transparent; border: 1px solid transparent; padding: 4px; }
 QToolButton#imageTool:hover { background: #353d43; border-color: #53616c; }

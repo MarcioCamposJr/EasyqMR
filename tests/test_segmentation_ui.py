@@ -18,8 +18,8 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert [view.preparation_tabs.tabText(i) for i in range(2)] == ["Processing", "Segmentation"]
     assert view.preparation_tabs.currentWidget() is view.processing_panel
-    assert view.data_tabs.tabText(0) == "Data"
-    assert view.data_tabs.isVisible()
+    assert view.acquisition_details.isVisible()
+    assert view.source_label.parentWidget() is view.acquisition_details
     model_index = view.inspection_tabs.indexOf(view.parameter_panel)
     assert view.inspection_tabs.tabText(model_index) == "Model"
     assert not view.inspection_tabs.isTabVisible(model_index)
@@ -30,7 +30,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
         for label in content.findChildren(QLabel)
         if label.text().startswith("Research software")
     )
-    assert view.data_tabs.geometry().bottom() < notice.y()
+    assert view.acquisition_details.geometry().bottom() < notice.y()
     assert notice.geometry().bottom() < content.height()
     assert view.input_dock.size() == view.output_dock.size()
     assert not view.import_panel.isHidden()
@@ -54,7 +54,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert prepared.width() == prepared_width
     assert view.inspection_stack.currentWidget() is view.inspection_tabs
     assert view.inspection_dock.windowTitle() == "Quantitative inspection"
-    assert not view.data_tabs.isVisible()
+    assert not view.acquisition_details.isVisible()
     assert view.clear_mask_button.isVisible()
     assert view.inspection_tabs.currentWidget() is view.parameter_panel
     assert not view.import_panel.isVisible()
@@ -75,7 +75,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert prepared.isHidden()
     assert not prepared.toggleViewAction().isVisible()
     assert maps.toggleViewAction().isVisible()
-    assert not view.data_tabs.isVisible()
+    assert not view.acquisition_details.isVisible()
     assert not view.clear_mask_button.isVisible()
     assert not view.inspection_tabs.isTabVisible(model_index)
     assert view.inspection_tabs.currentWidget() is view.reference_tab
@@ -83,7 +83,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.analyze_button.isVisible()
     view.workspace_tabs.setCurrentIndex(0)
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
-    assert view.data_tabs.isVisible()
+    assert view.acquisition_details.isVisible()
     assert view.import_panel.isVisible()
     assert view.output_dock is prepared
     assert window.dockWidgetArea(prepared) == right
