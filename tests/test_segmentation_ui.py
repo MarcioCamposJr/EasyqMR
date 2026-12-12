@@ -194,6 +194,7 @@ def test_sidebar_pages_fit_without_scrolling_and_keep_selection(desktop_window, 
     qt_app.processEvents()
     browser = window.view.output_browser
     group = browser.topLevelItem(0)
+    paged_height = browser.viewport().height()
     group.child(0).setSelected(True)
     seen = set()
     while True:
@@ -215,6 +216,15 @@ def test_sidebar_pages_fit_without_scrolling_and_keep_selection(desktop_window, 
     assert browser.currentItem() is group.child(0)
     assert not browser.currentItem().isHidden()
     assert not browser.previous_page.isEnabled()
+    group.setExpanded(False)
+    qt_app.processEvents()
+    content = browser.parentWidget()
+    content.layout().activate()
+    assert not browser.next_page.isVisible()
+    assert browser.viewport().height() > paged_height
+    assert browser.geometry().bottom() == (
+        content.contentsRect().bottom() - content.layout().contentsMargins().bottom()
+    )
 
 
 def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series, qt_app):

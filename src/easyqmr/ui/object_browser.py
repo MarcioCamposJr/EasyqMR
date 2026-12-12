@@ -97,7 +97,7 @@ class ObjectBrowser(QTreeWidget):
 
         self._pager = QWidget()
         policy = self._pager.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
+        policy.setRetainSizeWhenHidden(self.role != "prepared")
         self._pager.setSizePolicy(policy)
         controls = QHBoxLayout(self._pager)
         controls.setContentsMargins(6, 0, 6, 6)
@@ -137,10 +137,9 @@ class ObjectBrowser(QTreeWidget):
     def _paginate(self, *, step=0, anchor=None):
         if self._pager is None or not self.isVisible() or self.viewport().height() <= 0:
             return
-        pages = [set()]
         items = []
+        branches = []
         heights = {}
-        used = 0
         iterator = QTreeWidgetItemIterator(self)
         while (item := iterator.value()) is not None:
             iterator += 1
@@ -153,9 +152,21 @@ class ObjectBrowser(QTreeWidget):
             if parent is not None:
                 continue
             heights[item] = self.sizeHintForIndex(self.indexFromItem(item)).height()
-            branch = {item, *parents}
+            branches.append({item, *parents})
+
+        available = self.viewport().height()
+        if self.role == "prepared":
+            spacing = self._pager.parentWidget().layout().spacing()
+            if self._pager.isVisible():
+                available += self._pager.height() + spacing
+            if sum(heights.values()) > available:
+                available -= self._pager.sizeHint().height() + spacing
+
+        pages = [set()]
+        used = 0
+        for branch in branches:
             added_height = sum(heights[row] for row in branch - pages[-1])
-            if pages[-1] and used + added_height > self.viewport().height():
+            if pages[-1] and used + added_height > available:
                 pages.append(set())
                 used = 0
                 added_height = sum(heights[row] for row in branch)
