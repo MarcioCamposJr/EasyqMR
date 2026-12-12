@@ -44,6 +44,74 @@ def test_threshold_preview_matches_saved_scope_and_does_not_publish_objects(
     np.testing.assert_array_equal(series.data, window.workspace.acquisition.data)
 
 
+def test_threshold_slider_drags_both_bounds_and_updates_the_preview(desktop_window, qt_app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from easyqmr.core.acquisition import Acquisition
+
+    window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
+    volume = np.arange(-12, 12, dtype=float).reshape(4, 3, 2)
+    window.set_acquisition(Acquisition(volume, np.eye(4)), "Signed image")
+    panel = window.view.segmentation_panel
+    window.view.preparation_tabs.setCurrentWidget(panel)
+    panel.threshold_lower.setValue(-12)
+    panel.threshold_upper.setValue(11)
+    qt_app.processEvents()
+    slider = panel.threshold_slider
+    left = slider.INSET
+    width = slider.width() - 2 * left
+    y = slider.height() // 2
+    button = Qt.MouseButton.LeftButton
+
+    def drag(start, end):
+        QTest.mousePress(slider, button, pos=QPoint(start, y))
+        QTest.mouseMove(slider, QPoint(end, y))
+        QTest.mouseRelease(slider, button, pos=QPoint(end, y))
+
+    drag(left, left + width // 4)
+    assert -7 < panel.threshold_lower.value() < -6
+    assert panel.threshold_upper.value() == 11
+    drag(left + width, left + width * 3 // 4)
+    assert 5 < panel.threshold_upper.value() < 6
+    lower, upper = panel.threshold_lower.value(), panel.threshold_upper.value()
+    expected = (volume >= lower) & (volume <= upper)
+    axis, index = 2, window.cursor_ijk[2]
+    np.testing.assert_array_equal(
+        window.project_actions.preview_for_plane(axis, index, 0), expected[:, :, index]
+    )
+    assert window.workspace.mask is None
+
+    drag(left + width // 4, left + width)
+    assert panel.threshold_lower.value() == panel.threshold_upper.value() == upper
+    drag(left + width * 3 // 4, left + width)
+    assert panel.threshold_lower.value() == upper
+    assert panel.threshold_upper.value() == 11
+
+
+def test_threshold_slider_tracks_selected_observation_and_handles_constant_data(desktop_window):
+    from easyqmr.core.acquisition import Acquisition
+
+    volume = np.arange(8, dtype=float).reshape(2, 2, 2)
+    data = np.stack((volume, volume - 20, np.ones_like(volume)), axis=-1)
+    data[0, 0, 0, 1] = np.nan
+    window = desktop_window
+    window.set_acquisition(Acquisition(data, np.eye(4)), "Observations")
+    panel = window.view.segmentation_panel
+    slider = panel.threshold_slider
+    assert (slider.minimum, slider.maximum) == (0, 7)
+    window.view.echo_combo.setCurrentIndex(1)
+    assert (slider.minimum, slider.maximum) == (-19, -13)
+    window.view.echo_combo.setCurrentIndex(2)
+    assert not slider.isEnabled()
+    assert panel.threshold_lower.isEnabled()
+    assert panel.threshold_upper.isEnabled()
+    window.view.echo_combo.setCurrentIndex(0)
+    assert slider.isEnabled()
+
+
 def test_dynamic_preview_can_be_hidden_cancelled_or_changed_without_modifying_saved_mask(
     desktop_window, series
 ):

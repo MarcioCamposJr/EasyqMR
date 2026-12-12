@@ -426,16 +426,9 @@ class MainWindow(QMainWindow):
         ):
             viewer.set_plane_labels(nib.aff2axcodes(acquisition.affine))
         self.view.metric_labels[0].setText(f"{acquisition.observation_count} observations")
-        volume = acquisition.observations[..., 0]
-        finite = volume[np.isfinite(volume) & (volume > 0)]
-        if finite.size:
-            for widget, value in [
-                (self.view.segmentation_panel.threshold_lower, float(np.percentile(finite, 5))),
-                (self.view.segmentation_panel.threshold_upper, float(np.max(finite))),
-            ]:
-                widget.blockSignals(True)
-                widget.setValue(value)
-                widget.blockSignals(False)
+        self.view.segmentation_panel.set_threshold_domain(
+            acquisition.observations[..., 0], reset=True
+        )
         self.view.mask_label.setText(self.mask_description())
         if not keep_analysis:
             self.invalidate()
@@ -652,6 +645,9 @@ class MainWindow(QMainWindow):
 
     def select_observation(self, index):
         self.preparation_actions.clear_preview()
+        acquisition = self.workspace.acquisition
+        if acquisition is not None and index >= 0:
+            self.view.segmentation_panel.set_threshold_domain(acquisition.observations[..., index])
         self.render()
         self._update_controls()
         mask_selected = (

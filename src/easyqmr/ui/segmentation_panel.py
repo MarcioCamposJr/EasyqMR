@@ -1,6 +1,7 @@
 """Contextual segmentation effects and their options for Image Preparation."""
 
-from PySide6.QtCore import QSize, Qt
+import numpy as np
+from PySide6.QtCore import QSignalBlocker, QSize, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 from easyqmr.ui.brain_options import BrainOptions
 from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.preparation_tools import preparation_layout
+from easyqmr.ui.threshold_slider import ThresholdSlider
 
 
 class SegmentHeader(QWidget):
@@ -79,6 +81,10 @@ class SegmentationPanel(QWidget):
         bounds.setVerticalSpacing(4)
         self.threshold_lower = self._number(1)
         self.threshold_upper = self._number(1000)
+        self.threshold_lower.setAccessibleName("Lower intensity threshold")
+        self.threshold_upper.setAccessibleName("Upper intensity threshold")
+        self.threshold_slider = ThresholdSlider(self.threshold_lower, self.threshold_upper)
+        bounds.addRow(self.threshold_slider)
         bounds.addRow("Lower", self.threshold_lower)
         bounds.addRow("Upper", self.threshold_upper)
         options.addWidget(self.threshold_options)
@@ -135,6 +141,22 @@ class SegmentationPanel(QWidget):
         widget.setValue(value)
         widget.setMaximumWidth(210)
         return widget
+
+    def set_threshold_domain(self, volume, *, reset=False):
+        finite = volume[np.isfinite(volume)]
+        if not finite.size:
+            self.threshold_slider.set_domain(0, 0)
+            return
+        minimum, maximum = float(finite.min()), float(finite.max())
+        if reset:
+            lower = minimum
+            if maximum > 0:
+                positive = finite if minimum > 0 else finite[finite > 0]
+                lower = float(np.percentile(positive, 5))
+            with QSignalBlocker(self.threshold_lower), QSignalBlocker(self.threshold_upper):
+                self.threshold_lower.setValue(lower)
+                self.threshold_upper.setValue(maximum)
+        self.threshold_slider.set_domain(minimum, maximum)
 
     def select_effect(self, name, *, activate=True):
         if activate and hasattr(self.controller, "preparation_actions"):
