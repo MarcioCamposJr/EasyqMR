@@ -232,12 +232,14 @@ class MainWindow(QMainWindow):
         self.view.clear_mask_button.setEnabled(
             loaded and not busy and self.workspace.mask_id is not None
         )
-        self.view.segmentation_panel.update_state(
-            enabled=loaded and not busy and current,
-            mask_id=self.workspace.mask_id,
-            editor=self.project_actions.editor,
-            description=self.mask_description(),
-        )
+        description = self.mask_description()
+        for panel in (self.view.segmentation_panel, self.view.refinement_panel):
+            panel.update_state(
+                enabled=loaded and not busy and current,
+                mask_id=self.workspace.mask_id,
+                editor=self.project_actions.editor,
+                description=description,
+            )
         self.preparation_actions.update_state(enabled=loaded and not busy and current)
         try:
             self.fitting_options()

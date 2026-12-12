@@ -21,27 +21,11 @@ from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.preparation_tools import preparation_layout
 
 
-class SegmentationPanel(QWidget):
+class SegmentHeader(QWidget):
     def __init__(self, controller):
         super().__init__()
-        self.controller = controller
-        self.current_effect = None
-        self.preview_active = False
-        self.effect_group = QButtonGroup(self)
-        self.tool_search, self.effect_buttons, options = preparation_layout(
-            self,
-            self.effect_group,
-            (
-                ("threshold", "Threshold"),
-                ("rectangle", "Rectangle"),
-                ("brain", "Brainchop"),
-                ("dilate", "Dilate"),
-                ("erode", "Erode"),
-                ("fill holes", "Fill holes"),
-            ),
-            self.select_effect,
-        )
-        header = QHBoxLayout()
+        header = QHBoxLayout(self)
+        header.setContentsMargins(0, 0, 0, 0)
         self.segment_label = QLabel("No segment selected")
         self.segment_label.setObjectName("muted")
         self.segment_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -63,7 +47,29 @@ class SegmentationPanel(QWidget):
             )
             self.history_buttons[name] = button
             header.addWidget(button)
-        options.addLayout(header)
+
+    def update_state(self, mask_id, editor, description):
+        self.segment_label.setText(editor.project.get(mask_id).name if mask_id else "No segment")
+        self.segment_label.setToolTip(description)
+        self.history_buttons["undo"].setEnabled(bool(editor.undo_states.get(mask_id)))
+        self.history_buttons["redo"].setEnabled(bool(editor.redo_states.get(mask_id)))
+
+
+class SegmentationPanel(QWidget):
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+        self.current_effect = None
+        self.preview_active = False
+        self.effect_group = QButtonGroup(self)
+        self.tool_search, self.effect_buttons, options = preparation_layout(
+            self,
+            self.effect_group,
+            (("threshold", "Threshold"), ("rectangle", "Rectangle"), ("brain", "Brainchop")),
+            self.select_effect,
+        )
+        self.segment_header = SegmentHeader(controller)
+        options.addWidget(self.segment_header)
         self.effect_title = QLabel()
         self.effect_title.setObjectName("effectTitle")
         options.addWidget(self.effect_title)
@@ -140,9 +146,6 @@ class SegmentationPanel(QWidget):
             "The saved ROI applies to all images in this set.",
             "rectangle": "Draw a shared ROI on any image in the set. "
             "Slice extent controls spatial slices; the ROI applies to all images.",
-            "dilate": "Expand the active segment by one voxel, respecting its slice extent.",
-            "erode": "Shrink the active segment by one voxel, respecting its slice extent.",
-            "fill holes": "Fill enclosed holes, respecting the segment's slice extent.",
             "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
             "then review and refine the saved segments.",
         }
@@ -156,8 +159,7 @@ class SegmentationPanel(QWidget):
         self.scope_options.setVisible(name in ("threshold", "rectangle"))
         self.preview_toggle.setVisible(name in ("threshold", "rectangle"))
         self.cancel_button.setVisible(name in ("threshold", "rectangle"))
-        self.apply_button.setVisible(name not in ("rectangle", "brain"))
-        self.apply_button.setText("Create segment" if name == "threshold" else "Apply to segment")
+        self.apply_button.setVisible(name == "threshold")
         if activate:
             self.preview_active = name != "brain"
             self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
@@ -177,9 +179,7 @@ class SegmentationPanel(QWidget):
             self.effect_group.setExclusive(True)
             self.current_effect = None
             self.effect_title.setText("Choose a tool")
-            self.effect_title.setToolTip(
-                "Create a segment or select one in Prepared images and masks to refine it."
-            )
+            self.effect_title.setToolTip("Choose a tool to create a segment.")
             self.scope_options.hide()
             self.preview_toggle.hide()
             self.cancel_button.hide()
@@ -187,19 +187,72 @@ class SegmentationPanel(QWidget):
 
     def update_state(self, *, enabled, mask_id, editor, description):
         self.setEnabled(enabled)
-        self.segment_label.setText(editor.project.get(mask_id).name if mask_id else "No segment")
-        self.segment_label.setToolTip(description)
-        for name in ("dilate", "erode", "fill holes"):
-            self.effect_buttons[name].setEnabled(bool(mask_id))
-        self.apply_button.setEnabled(self.current_effect == "threshold" or bool(mask_id))
-        self.history_buttons["undo"].setEnabled(bool(editor.undo_states.get(mask_id)))
-        self.history_buttons["redo"].setEnabled(bool(editor.redo_states.get(mask_id)))
+        self.segment_header.update_state(mask_id, editor, description)
 
     def apply(self):
         try:
             if self.current_effect == "threshold":
                 self.controller.project_actions.create_threshold()
-            elif self.current_effect in ("dilate", "erode", "fill holes"):
-                self.controller.project_actions.edit_mask(self.current_effect)
+        except ValueError as error:
+            self.controller._show_error(str(error))
+
+
+class RefinementPanel(QWidget):
+    EFFECTS = {
+        "dilate": ("Dilate", "Expand the active segment by one voxel."),
+        "erode": ("Erode", "Shrink the active segment by one voxel."),
+        "fill holes": ("Fill holes", "Fill enclosed holes in the active segment."),
+        "largest region": ("Largest region", "Keep only the largest connected region."),
+    }
+
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+        self.effect_group = QButtonGroup(self)
+        self.tool_search, self.effect_buttons, options = preparation_layout(
+            self,
+            self.effect_group,
+            [(name, title) for name, (title, _) in self.EFFECTS.items()],
+            self.select_effect,
+        )
+        for name, button in self.effect_buttons.items():
+            button.setToolTip(self.EFFECTS[name][1])
+        self.segment_header = SegmentHeader(controller)
+        options.addWidget(self.segment_header)
+        self.effect_title = QLabel()
+        self.effect_title.setObjectName("effectTitle")
+        options.addWidget(self.effect_title)
+        self.description = QLabel()
+        self.description.setObjectName("muted")
+        self.description.setWordWrap(True)
+        options.addWidget(self.description)
+        self.apply_button = QPushButton("Apply to segment")
+        self.apply_button.setObjectName("primary")
+        self.apply_button.clicked.connect(self.apply)
+        options.addWidget(self.apply_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        options.addStretch()
+        self.select_effect("dilate")
+
+    def select_effect(self, name):
+        self.current_effect = name
+        self.effect_buttons[name].setChecked(True)
+        title, description = self.EFFECTS[name]
+        self.effect_title.setText(title)
+        self.description.setText(description)
+
+    def update_state(self, *, enabled, mask_id, editor, description):
+        self.setEnabled(enabled)
+        self.segment_header.update_state(mask_id, editor, description)
+        for button in self.effect_buttons.values():
+            button.setEnabled(bool(mask_id))
+        self.apply_button.setEnabled(bool(mask_id))
+        if mask_id:
+            self.description.setText(self.EFFECTS[self.current_effect][1])
+        else:
+            self.description.setText("Select a mask in Prepared images and masks.")
+
+    def apply(self):
+        try:
+            self.controller.project_actions.edit_mask(self.current_effect)
         except ValueError as error:
             self.controller._show_error(str(error))

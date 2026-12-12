@@ -31,7 +31,7 @@ from easyqmr.core.models import MODELS
 from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.object_browser import ObjectBrowser
 from easyqmr.ui.processing_panel import ProcessingPanel
-from easyqmr.ui.segmentation_panel import SegmentationPanel
+from easyqmr.ui.segmentation_panel import RefinementPanel, SegmentationPanel
 from easyqmr.ui.vtk_chart import DecayViewer, DistributionViewer
 from easyqmr.ui.vtk_image import ImageViewer
 
@@ -424,10 +424,12 @@ class WorkspaceView(QWidget):
         statistics_layout.addWidget(self.statistics_table)
         tabs.addTab(self.statistics_page, "ROI statistics")
         self.segmentation_panel = SegmentationPanel(controller)
+        self.refinement_panel = RefinementPanel(controller)
         self.processing_panel = ProcessingPanel(controller)
         self.preparation_tabs = QTabWidget()
         self.preparation_tabs.addTab(self.processing_panel, "Processing")
         self.preparation_tabs.addTab(self.segmentation_panel, "Segmentation")
+        self.preparation_tabs.addTab(self.refinement_panel, "Refinement")
         self.preparation_tabs.currentChanged.connect(controller.cancel_segmentation_preview)
         self.inspection_stack = QStackedWidget()
         self.inspection_stack.addWidget(self.preparation_tabs)

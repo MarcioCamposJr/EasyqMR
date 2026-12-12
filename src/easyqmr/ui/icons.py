@@ -148,6 +148,10 @@ def tool_icon(name):
             brain.lineTo(12, 5)
             painter.drawPath(brain)
             paths = [[(5, 10), (8, 10), (9, 13)], [(19, 10), (16, 10), (15, 13)]]
+        elif name == "largest region":
+            painter.drawEllipse(QRectF(3, 5, 12, 12))
+            painter.drawEllipse(QRectF(17, 15, 4, 4))
+            paths = [[(6, 11), (8, 13), (12, 9)]]
         elif name == "fill holes":
             painter.drawEllipse(QRectF(3, 3, 18, 18))
             painter.setBrush(QColor("#7dbfb3"))

@@ -6,6 +6,14 @@ from scipy import ndimage
 from easyqmr.application.project import ObjectKind
 
 
+def _largest_region(mask):
+    labels, count = ndimage.label(mask)
+    if count < 2:
+        return mask
+    largest = np.bincount(labels.ravel())[1:].argmax() + 1
+    return labels == largest
+
+
 class MaskEditor:
     def __init__(self, project):
         self.project = project
@@ -42,6 +50,7 @@ class MaskEditor:
             "dilate": ndimage.binary_dilation,
             "erode": ndimage.binary_erosion,
             "fill holes": ndimage.binary_fill_holes,
+            "largest region": _largest_region,
         }
         if operation not in functions:
             raise ValueError("Unknown mask operation.")

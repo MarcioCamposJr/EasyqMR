@@ -43,6 +43,22 @@ def test_slice_location_survives_save_refinement_and_undo(series, tmp_path, axis
     np.testing.assert_array_equal(project.get(node.id).payload.mask, modified.mask)
 
 
+def test_largest_region_on_a_single_slice_ignores_diagonal_connections(series):
+    project = Project()
+    dataset = project.add_dataset(Acquisition.from_echo_series(series), "Input")
+    expected = np.zeros(series.shape, dtype=bool)
+    expected[0, :2, 1] = True
+    mask = expected.copy()
+    mask[1, 2, 1] = True
+    node = project.add_segmentation(dataset.id, mask, "Slice ROI", plane_axis=2, slice_index=1)
+    editor = MaskEditor(project)
+    updated = editor.morphology(node.id, "largest region")
+    np.testing.assert_array_equal(updated.payload.mask, expected)
+    assert updated.payload.slice_index == 1
+    editor.undo(node.id)
+    np.testing.assert_array_equal(project.get(node.id).payload.mask, mask)
+
+
 @pytest.mark.parametrize(
     "location",
     [

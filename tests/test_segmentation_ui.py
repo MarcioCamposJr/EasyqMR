@@ -15,7 +15,12 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.inspection_dock.windowTitle() == "Preparation tools"
     assert view.inspection_dock.allowedAreas() == Qt.DockWidgetArea.BottomDockWidgetArea
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
-    assert [view.preparation_tabs.tabText(i) for i in range(2)] == ["Processing", "Segmentation"]
+    tabs = view.preparation_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Processing",
+        "Segmentation",
+        "Refinement",
+    ]
     assert view.preparation_tabs.currentWidget() is view.processing_panel
     assert view.acquisition_details.isVisible()
     assert view.source_label.parentWidget() is view.acquisition_details
@@ -212,35 +217,65 @@ def test_sidebar_pages_fit_without_scrolling_and_keep_selection(desktop_window, 
     assert not browser.previous_page.isEnabled()
 
 
-def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series):
+def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series, qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QSignalSpy, QTest
+
     window = desktop_window
+    window.show()
     window.set_series(series, "Source")
-    panel = window.view.segmentation_panel
-    assert not panel.effect_buttons["dilate"].isEnabled()
-    assert not panel.history_buttons["undo"].isEnabled()
-    panel.effect_buttons["rectangle"].click()
-    assert panel.current_effect == "rectangle"
+    view = window.view
+    segmentation, refinement = view.segmentation_panel, view.refinement_panel
+    view.preparation_tabs.setCurrentWidget(refinement)
+    history = refinement.segment_header.history_buttons
+    assert not refinement.effect_buttons["dilate"].isEnabled()
+    assert not history["undo"].isEnabled()
+    assert not refinement.apply_button.isEnabled()
+    view.preparation_tabs.setCurrentWidget(segmentation)
+    segmentation.effect_buttons["rectangle"].click()
+    assert segmentation.current_effect == "rectangle"
     assert window.view.source_view.mode == "rectangle"
     assert not window.view.tool_buttons["cursor"].isChecked()
     window.view.source_view.rectangle_selected.emit(1, 1, 1, 1)
     mask_id = window.workspace.mask_id
     original = window.workspace.mask.copy()
     assert np.count_nonzero(original) == 1
-    assert not panel.effect_buttons["rectangle"].isChecked()
-    panel.effect_buttons["dilate"].click()
+    assert not segmentation.effect_buttons["rectangle"].isChecked()
+    view.preparation_tabs.setCurrentWidget(refinement)
+    refinement.effect_buttons["dilate"].click()
     assert window.workspace.project.get(mask_id).revision == 1
-    assert panel.apply_button.text() == "Apply to segment"
-    panel.apply_button.click()
+    assert refinement.apply_button.text() == "Apply to segment"
+    refinement.apply_button.click()
     expanded = window.workspace.mask.copy()
     assert np.count_nonzero(expanded) > 1
-    assert panel.history_buttons["undo"].isEnabled()
-    panel.history_buttons["undo"].click()
+    assert history["undo"].isEnabled()
+    window.activateWindow()
+    qt_app.processEvents()
+    undo_clicked = QSignalSpy(history["undo"].clicked)
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert undo_clicked.count() or undo_clicked.wait(1000)
     np.testing.assert_array_equal(window.workspace.mask, original)
-    assert panel.history_buttons["redo"].isEnabled()
-    panel.history_buttons["redo"].click()
+    assert history["redo"].isEnabled()
+    history["redo"].click()
     np.testing.assert_array_equal(window.workspace.mask, expanded)
     np.testing.assert_array_equal(series.data, window.workspace.acquisition.data)
-    assert all(not button.icon().isNull() for button in panel.effect_buttons.values())
+    assert all(not button.icon().isNull() for button in refinement.effect_buttons.values())
+
+
+def test_refinement_keeps_only_the_largest_region(desktop_window, series):
+    window = desktop_window
+    mask = np.zeros(series.shape, dtype=bool)
+    mask[0, :2, 0] = True
+    mask[-1, -1, -1] = True
+    window.set_series(series, "Source", mask=mask)
+    view = window.view
+    panel = view.refinement_panel
+    view.preparation_tabs.setCurrentWidget(panel)
+    panel.effect_buttons["largest region"].click()
+    assert np.count_nonzero(window.workspace.mask) == 3
+    panel.apply_button.click()
+    mask[-1, -1, -1] = False
+    np.testing.assert_array_equal(window.workspace.mask, mask)
 
 
 def test_threshold_options_create_a_new_segment_and_report_invalid_range(

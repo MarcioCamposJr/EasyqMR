@@ -44,25 +44,28 @@ def test_preparation_tabs_have_matching_search_and_scroll_free_options(
     window.set_series(series, "Reference")
     tabs = window.view.preparation_tabs
     processing, segmentation = window.view.processing_panel, window.view.segmentation_panel
+    refinement = window.view.refinement_panel
     default_pages = processing.pages.currentWidget(), segmentation.current_effect
     divider_positions = []
-    for panel, buttons in (
-        (processing, processing.tool_buttons),
-        (segmentation, segmentation.effect_buttons),
+    for panel, buttons, query, expected in (
+        (processing, processing.tool_buttons, "bRaIn", "brain"),
+        (segmentation, segmentation.effect_buttons, "bRaIn", "brain"),
+        (refinement, refinement.effect_buttons, "LaRgEsT", "largest region"),
     ):
         tabs.setCurrentWidget(panel)
         qt_app.processEvents()
         divider_positions.append(panel.findChild(QFrame, "preparationDivider").x())
         panel.tool_search.setFocus()
-        QTest.keyClicks(panel.tool_search, "bRaIn")
-        assert [name for name, button in buttons.items() if button.isVisible()] == ["brain"]
+        QTest.keyClicks(panel.tool_search, query)
+        assert [name for name, button in buttons.items() if button.isVisible()] == [expected]
         panel.tool_search.setText("unmatched")
         assert all(button.isHidden() for button in buttons.values())
         panel.tool_search.clear()
         assert all(button.isVisible() for button in buttons.values())
         assert_panel_fits(panel, qt_app)
-    assert divider_positions[0] == divider_positions[1]
+    assert len(set(divider_positions)) == 1
     assert (processing.pages.currentWidget(), segmentation.current_effect) == default_pages
+    tabs.setCurrentWidget(segmentation)
     segmentation.effect_buttons["rectangle"].click()
     assert_panel_fits(segmentation, qt_app)
     segmentation.effect_buttons["brain"].click()
@@ -157,10 +160,10 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(
     options.save_button.click()
     assert window.workspace.mask.sum() == 8
     assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
-    window.view.preparation_tabs.setCurrentIndex(1)
-    segment = window.view.segmentation_panel
-    segment.select_effect("dilate")
-    segment.apply_button.click()
+    refinement = window.view.refinement_panel
+    window.view.preparation_tabs.setCurrentWidget(refinement)
+    refinement.select_effect("dilate")
+    refinement.apply_button.click()
     assert window.workspace.mask.sum() > 8
     np.testing.assert_array_equal(window.workspace.acquisition.data, acquisition.data)
 
