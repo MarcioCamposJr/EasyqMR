@@ -3,7 +3,13 @@
 import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
-from easyqmr.application.brain import BRAIN_LABELS, BrainPreview, prepare_brain, publish_brain
+from easyqmr.application.brain import (
+    BRAIN_LABELS,
+    BrainPreview,
+    prepare_brain,
+    publish_brain,
+    publish_brain_image,
+)
 from easyqmr.application.preparation import (
     prepare_alignment,
     publish_alignment,
@@ -26,6 +32,9 @@ class PreparationActions:
         if previous is not None:
             with QSignalBlocker(previous.review_check):
                 previous.review_check.setChecked(False)
+            if previous is self.window.view.processing_panel.brain_options:
+                previous.feedback.clear()
+                previous.feedback.setToolTip("")
             if redraw and hasattr(self.window, "project_actions"):
                 self.window._update_controls()
                 self.window.render()
@@ -49,7 +58,7 @@ class PreparationActions:
                 for node in nodes
             ):
                 self.clear_preview(redraw=False)
-        panel.setEnabled(enabled)
+        panel.setEnabled(enabled or window._task_panel is panel.brain_options)
         has_alignment = self.owner is panel and self.preview is not None
         panel.alignment_setup.setVisible(not has_alignment)
         panel.comparison_controls.setVisible(has_alignment)
@@ -183,8 +192,9 @@ class PreparationActions:
                 cancelled=cancelled,
             ),
             lambda result: self._brain_ready(result, options),
-            "Running Brainchop locally…",
+            "Estimating brain extraction…" if options.extraction else "Running Brainchop locally…",
             cancellable=True,
+            panel=options if options.extraction else None,
         )
 
     def _brain_ready(self, preview, options):
@@ -197,31 +207,41 @@ class PreparationActions:
                     name = "Brain" if preview.model == "mindgrab" else BRAIN_LABELS[int(value)][0]
                     options.label_combo.addItem(name, int(value))
         options.review_check.setChecked(False)
-        options.feedback.setText(f"Preview · {np.count_nonzero(preview.labels):,} voxels")
+        status = "Estimate ready · review before applying" if options.extraction else "Preview"
+        count = np.count_nonzero(preview.labels)
+        options.feedback.setText(status if options.extraction else f"{status} · {count:,} voxels")
         options.feedback.setToolTip(preview.provenance["output_provenance"])
-        self.window.statusBar().showMessage("Review the Brainchop preview before saving.")
+        if not options.extraction:
+            self.window.statusBar().showMessage("Review the Brainchop preview before saving.")
         self.window.render()
 
-    def save_brain(self, options):
+    def save_brain(self, options, *, as_image=False):
         if (
             self.window.task is not None
             or self.owner is not options
-            or not options.review_check.isChecked()
+            or (not options.extraction and not options.review_check.isChecked())
         ):
             return
+        window = self.window
+        preview = self.preview
+        publish = publish_brain_image if as_image else publish_brain
         try:
-            nodes = publish_brain(
-                self.window.workspace.project, self.preview, options.name_edit.text()
-            )
+            result = publish(window.workspace.project, preview, options.name_edit.text())
         except ValueError as error:
-            self.window._show_error(str(error))
+            window._show_error(str(error))
             return
         self.clear_preview()
-        self.window.workspace.activate_mask(nodes[0].id)
-        self.window.display_mask(created=True)
-        self.window.statusBar().showMessage(
-            f"Saved {len(nodes)} editable segment(s). Original intensities preserved."
-        )
+        if as_image:
+            window.project_actions._datasets_ready(result)
+            window.view.echo_combo.setCurrentIndex(preview.observation)
+            window.view.output_browser.select_object(result.id)
+            options.feedback.setText("Brain extraction applied to the prepared image.")
+        else:
+            window.workspace.activate_mask(result[0].id)
+            window.display_mask(created=True)
+            window.statusBar().showMessage(
+                f"Saved {len(result)} editable segment(s). Original intensities preserved."
+            )
 
     def display_plane(self, plane, axis, position):
         """Return display-only comparison pixels or a draft mask on the active image grid."""
@@ -243,7 +263,8 @@ class PreparationActions:
             selected = self.owner.label_combo.currentData()
             labels = np.take(self.preview.labels, position, axis=axis)
             mask = labels == selected if selected else labels != 0
-            return plane, None, "Brainchop preview", mask
+            title = "Brain extraction estimate" if self.owner.extraction else "Brainchop preview"
+            return plane, None, title, mask
         panel = view.processing_panel
         if (
             view.preparation_tabs.currentWidget() is not panel

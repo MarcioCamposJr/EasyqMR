@@ -34,10 +34,22 @@ from easyqmr.ui.tasks import Task
 
 
 class MainWindow(QMainWindow):
+    LOCKED_INPUT = (
+        QEvent.Type.MouseButtonPress,
+        QEvent.Type.MouseButtonRelease,
+        QEvent.Type.MouseButtonDblClick,
+        QEvent.Type.MouseMove,
+        QEvent.Type.Wheel,
+        QEvent.Type.ContextMenu,
+        QEvent.Type.KeyPress,
+        QEvent.Type.KeyRelease,
+    )
+
     def __init__(self):
         super().__init__()
         self.workspace = Workspace()
         self.task = None
+        self._task_panel = None
         self._handler = None
         self._after_task = None
         self._close_pending = False
@@ -60,6 +72,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready · import an image dataset from File.")
 
     def eventFilter(self, watched, event):
+        if self._task_panel is not None:
+            if event.type() == QEvent.Type.Shortcut:
+                return True
+            if (
+                event.type() in self.LOCKED_INPUT
+                and isinstance(watched, QWidget)
+                and watched.window() in (self, self.view.inspection_dock)
+                and watched is not self._task_panel.cancel_button
+            ):
+                return True
         if (
             event.type() == QEvent.Type.MouseButtonPress
             and event.button() == Qt.MouseButton.LeftButton
@@ -240,7 +262,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy)
         self.view.protocol_button.setEnabled(loaded and not busy and current)
         self.view.parameter_panel.setEnabled(fitting and not busy and current)
-        self.view.progress.setVisible(busy)
+        self.view.progress.setVisible(busy and self._task_panel is None)
         self.import_mask_action.setEnabled(loaded and not busy and current)
         self.view.combine_button.setEnabled(
             not busy and len(self.project_actions.selected_dataset_ids()) >= 2
@@ -293,25 +315,29 @@ class MainWindow(QMainWindow):
         ]:
             button.setEnabled(loaded or has_map)
 
-    def _start_task(self, operation, handler, message, *, cancellable=False):
+    def _start_task(self, operation, handler, message, *, cancellable=False, panel=None):
         if self.task is not None:
             return
         self._handler = handler
+        self._task_panel = panel
         self.task = Task(operation, self)
         self.task.succeeded.connect(self._receive_result)
         self.task.failed.connect(self._show_error)
-        self.task.cancelled.connect(
-            lambda: self.statusBar().showMessage(
-                "Processing cancelled. No partial result was published."
-            )
-        )
+        self.task.cancelled.connect(self._task_cancelled)
         self.task.progress.connect(self._progress_changed)
         self.task.finished.connect(self._finish_task)
-        self.view.progress.setRange(0, 0)
-        self.view.cancel_button.setVisible(cancellable)
-        self.view.cancel_button.setEnabled(True)
-        self.statusBar().showMessage(message)
+        self.view.cancel_button.setVisible(cancellable and panel is None)
+        if panel is None:
+            self.view.progress.setRange(0, 0)
+            self.view.cancel_button.setEnabled(True)
+        else:
+            panel.progress.setRange(0, 0)
+            panel.cancel_button.setEnabled(True)
+            panel.progress_controls.show()
+        self._task_message(message)
         self._update_controls()
+        if panel is not None:
+            panel.cancel_button.setFocus()
         self.task.start()
 
     def _receive_result(self, result):
@@ -319,6 +345,9 @@ class MainWindow(QMainWindow):
 
     def _finish_task(self):
         task, self.task = self.task, None
+        panel, self._task_panel = self._task_panel, None
+        if panel is not None:
+            panel.progress_controls.hide()
         self._handler = None
         task.deleteLater()
         self.view.progress.setRange(0, 100)
@@ -333,13 +362,26 @@ class MainWindow(QMainWindow):
             callback()
 
     def _progress_changed(self, completed, total):
-        self.view.progress.setRange(0, 100)
-        self.view.progress.setValue(round(completed * 100 / total) if total else 100)
+        progress = self.view.progress
+        if self._task_panel is not None:
+            if not completed:
+                return
+            progress = self._task_panel.progress
+        progress.setRange(0, 100)
+        progress.setValue(round(completed * 100 / total) if total else 100)
+
+    def _task_message(self, message):
+        if self._task_panel is not None:
+            self._task_panel.feedback.setText(message)
+            self._task_panel.feedback.setToolTip("")
+        else:
+            self.statusBar().showMessage(message)
+
+    def _task_cancelled(self):
+        self._task_message("Processing cancelled. No partial result was published.")
 
     def _show_error(self, message):
-        self.statusBar().showMessage(
-            "The operation could not be completed. Check the input and parameters."
-        )
+        self._task_message("The operation could not be completed. Check the input and parameters.")
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Check operation")
         dialog.setIcon(QMessageBox.Icon.Warning)
@@ -663,8 +705,9 @@ class MainWindow(QMainWindow):
     def cancel_task(self):
         if self.task is not None:
             self.task.requestInterruption()
-            self.view.cancel_button.setEnabled(False)
-            self.statusBar().showMessage("Cancelling the current operation…")
+            panel = self._task_panel or self.view
+            panel.cancel_button.setEnabled(False)
+            self._task_message("Cancelling the current operation…")
 
     def export_results(self):
         if self.task is not None or self.workspace.analysis is None:

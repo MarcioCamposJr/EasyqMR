@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -57,12 +58,21 @@ class BrainOptions(QWidget):
         self.confirm_t1.setToolTip("For T1-weighted images. T2 and FLAIR are incompatible.")
         self.confirm_t1.setVisible(not extraction)
         setup.addWidget(self.confirm_t1)
-        self.preview_button = QPushButton("Preview")
+        self.preview_button = QPushButton("Estimate" if extraction else "Preview")
         self.preview_button.setObjectName("primary")
         self.preview_button.clicked.connect(
             lambda: controller.preparation_actions.preview_brain(self)
         )
-        setup.addWidget(self.preview_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.discard_button = QPushButton("Discard")
+        self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
+        if extraction:
+            row = QHBoxLayout()
+            row.addWidget(self.preview_button)
+            row.addWidget(self.discard_button)
+            row.addStretch()
+            setup.addLayout(row)
+        else:
+            setup.addWidget(self.preview_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.setup)
 
         self.review = QWidget()
@@ -78,23 +88,29 @@ class BrainOptions(QWidget):
             self.label_combo.hide()
         else:
             fields.addRow("Label", self.label_combo)
-        self.name_edit = QLineEdit("Brain mask" if extraction else "Brain anatomy")
+        self.name_edit = QLineEdit("Brain extraction" if extraction else "Brain anatomy")
         fields.addRow("Output", self.name_edit)
         review.addLayout(fields)
-        self.review_check = QCheckBox(
-            "I reviewed the mask" if extraction else "I reviewed the labels"
-        )
+        self.review_check = QCheckBox("I reviewed the labels")
         self.review_check.setToolTip("Review the preview in all planes before saving")
         self.review_check.toggled.connect(lambda: controller._update_controls())
+        self.review_check.setVisible(not extraction)
         review.addWidget(self.review_check)
         row = QHBoxLayout()
+        if extraction:
+            self.apply_button = QPushButton("Apply to image")
+            self.apply_button.setObjectName("primary")
+            self.apply_button.setToolTip("Open a new image with the background removed")
+            self.apply_button.clicked.connect(
+                lambda: controller.preparation_actions.save_brain(self, as_image=True)
+            )
+            row.addWidget(self.apply_button)
         self.save_button = QPushButton("Save mask" if extraction else "Save segments")
-        self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(lambda: controller.preparation_actions.save_brain(self))
         row.addWidget(self.save_button)
-        self.discard_button = QPushButton("Discard")
-        self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
-        row.addWidget(self.discard_button)
+        if not extraction:
+            self.save_button.setObjectName("primary")
+            row.addWidget(self.discard_button)
         row.addStretch()
         review.addLayout(row)
         self.feedback = QLabel()
@@ -102,7 +118,21 @@ class BrainOptions(QWidget):
         self.feedback.setWordWrap(True)
         review.addWidget(self.feedback)
         layout.addWidget(self.review)
-        self.review.hide()
+        if extraction:
+            self.progress_controls = QWidget()
+            progress_row = QHBoxLayout(self.progress_controls)
+            progress_row.setContentsMargins(0, 0, 0, 0)
+            self.progress = QProgressBar()
+            self.progress.setTextVisible(False)
+            self.progress.setAccessibleName("Brain extraction progress")
+            progress_row.addWidget(self.progress, 1)
+            self.cancel_button = QPushButton("Cancel")
+            self.cancel_button.clicked.connect(controller.cancel_task)
+            progress_row.addWidget(self.cancel_button)
+            layout.addWidget(self.progress_controls)
+            self.progress_controls.hide()
+        else:
+            self.review.hide()
         layout.addStretch()
         for combo in (self.model_combo, self.backend_combo):
             combo.currentIndexChanged.connect(self.parameters_changed)
@@ -130,8 +160,14 @@ class BrainOptions(QWidget):
             else description
         )
         self.source_label.setToolTip(description)
-        self.setup.setVisible(not has_preview)
-        self.review.setVisible(has_preview)
+        self.setup.setVisible(self.extraction or not has_preview)
+        self.review.setVisible(self.extraction or has_preview)
+        self.backend_combo.setEnabled(enabled)
+        self.name_edit.setEnabled(enabled and has_preview)
+        self.review_check.setEnabled(enabled and has_preview)
         self.preview_button.setEnabled(enabled and (self.extraction or self.confirm_t1.isChecked()))
-        self.save_button.setEnabled(enabled and has_preview and self.review_check.isChecked())
+        can_save = enabled and has_preview and (self.extraction or self.review_check.isChecked())
+        self.save_button.setEnabled(can_save)
+        if self.extraction:
+            self.apply_button.setEnabled(can_save)
         self.discard_button.setEnabled(enabled and has_preview)

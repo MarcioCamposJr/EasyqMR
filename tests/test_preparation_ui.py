@@ -1,5 +1,6 @@
 import os
 from dataclasses import replace
+from threading import Event
 
 import numpy as np
 import pytest
@@ -147,6 +148,9 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(
     panel = window.view.processing_panel
     panel.select_tool("brain")
     options = panel.brain_options
+    assert options.preview_button.text() == "Estimate"
+    assert options.apply_button.isVisible() and not options.apply_button.isEnabled()
+    assert options.save_button.isVisible() and not options.save_button.isEnabled()
     options.preview_button.click()
     wait_task(window)
     preview = window.preparation_actions.preview
@@ -155,8 +159,7 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(
     window.step_plane(2, -1)
     assert window.preparation_actions.preview is preview
     assert window.view.source_view._preview_fill is not None
-    assert not options.save_button.isEnabled()
-    options.review_check.setChecked(True)
+    assert options.save_button.isEnabled()
     options.save_button.click()
     assert window.workspace.mask.sum() == 8
     assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
@@ -166,6 +169,80 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(
     refinement.apply_button.click()
     assert window.workspace.mask.sum() > 8
     np.testing.assert_array_equal(window.workspace.acquisition.data, acquisition.data)
+
+
+def test_extraction_locks_input_until_estimated_and_applies_to_the_whole_image(
+    desktop_window, monkeypatch, qt_app
+):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QSignalSpy, QTest
+
+    from easyqmr.application import brain
+
+    fake_engine(monkeypatch)
+    run_native = brain._run_native
+    started, release = Event(), Event()
+
+    def wait_then_run(*args):
+        started.set()
+        assert release.wait(5)
+        return run_native(*args)
+
+    monkeypatch.setattr(brain, "_run_native", wait_then_run)
+    window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
+    volume = np.arange(125).reshape(5, 5, 5)
+    acquisition = Acquisition(np.stack((volume, volume + 100), axis=-1), np.eye(4))
+    window.set_acquisition(acquisition, "Input")
+    project = window.workspace.project
+    original_id = window.workspace.dataset_id
+    view = window.view
+    view.echo_combo.setCurrentIndex(1)
+    panel = view.processing_panel
+    panel.select_tool("brain")
+    options = panel.brain_options
+    options.preview_button.click()
+    try:
+        assert started.wait(3)
+        assert options.progress_controls.isVisible()
+        assert not view.progress.isVisible()
+        assert options.cancel_button.isEnabled()
+        assert_panel_fits(panel, qt_app)
+        clicks = QSignalSpy(view.reset_button.clicked)
+        QTest.mouseClick(view.reset_button, Qt.MouseButton.LeftButton)
+        assert clicks.count() == 0
+        assert not options.apply_button.isEnabled()
+        assert not options.save_button.isEnabled()
+        QTest.mouseClick(options.cancel_button, Qt.MouseButton.LeftButton)
+        assert window.task.isInterruptionRequested()
+    finally:
+        release.set()
+    wait_task(window)
+    assert not options.progress_controls.isVisible()
+    assert "cancelled" in options.feedback.text()
+    assert not options.apply_button.isEnabled()
+    QTest.mouseClick(view.reset_button, Qt.MouseButton.LeftButton)
+    assert clicks.count() == 1
+
+    options.preview_button.click()
+    wait_task(window)
+    assert options.feedback.text().startswith("Estimate ready")
+    assert len(project.objects) == 1
+    assert options.apply_button.isEnabled() and options.save_button.isEnabled()
+    options.apply_button.click()
+
+    expected = np.zeros_like(acquisition.data)
+    expected[1:3, 1:3, 1:3, :] = acquisition.data[1:3, 1:3, 1:3, :]
+    assert window.workspace.dataset_id != original_id
+    assert project.get(window.workspace.dataset_id).parents[0].id == original_id
+    assert view.echo_combo.currentIndex() == 1
+    assert not project.items(ObjectKind.SEGMENTATION)
+    assert window.workspace.mask is None
+    np.testing.assert_array_equal(window.workspace.acquisition.data, expected)
+    np.testing.assert_array_equal(project.get(original_id).payload.data, acquisition.data)
+    assert options.apply_button.isVisible() and not options.apply_button.isEnabled()
+    assert options.save_button.isVisible() and not options.save_button.isEnabled()
 
 
 def test_anatomical_brainchop_tool_requires_explicit_t1_confirmation(

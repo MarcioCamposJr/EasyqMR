@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 
@@ -160,12 +160,44 @@ def prepare_brain(
     return preview
 
 
+def _preview_source(project, preview):
+    node = project.objects.get(preview.source.id)
+    if node is None or node.revision != preview.source.revision:
+        raise ValueError("The input changed. Run a new Brainchop estimate before saving.")
+    return node
+
+
+def publish_brain_image(project, preview, name):
+    if not name.strip():
+        raise ValueError("Enter an output name.")
+    if preview.model != "mindgrab":
+        raise ValueError("Only brain extraction can be applied to an image.")
+    node = _preview_source(project, preview)
+    source = node.payload
+    mask = preview.labels != 0
+    mask = mask.reshape(source.shape + (1,) * (source.data.ndim - 3))
+    data = np.where(mask, source.data, 0)
+    data.setflags(write=False)
+    operation = "Brain extraction"
+    acquisition = replace(
+        source,
+        data=data,
+        metadata={
+            **source.metadata,
+            "ProcessingHistory": [
+                *source.metadata.get("ProcessingHistory", []),
+                {**preview.provenance, "operation": operation},
+            ],
+        },
+        source_format="Prepared image",
+    )
+    return project.add_dataset(acquisition, name, parent_ids=(node.id,), operation=operation)
+
+
 def publish_brain(project, preview, name):
     if not name.strip():
         raise ValueError("Enter a segmentation name.")
-    node = project.objects.get(preview.source.id)
-    if node is None or node.revision != preview.source.revision:
-        raise ValueError("The input changed. Run a new Brainchop preview before saving.")
+    node = _preview_source(project, preview)
     labels = [int(value) for value in np.unique(preview.labels) if value]
     return [
         project.add_segmentation(
