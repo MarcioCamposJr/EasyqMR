@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -22,66 +23,86 @@ class BrainOptions(QWidget):
         self._source_signature = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        if extraction:
+            title = QLabel("Brain extraction")
+            title.setObjectName("effectTitle")
+            layout.addWidget(title)
         self.source_label = QLabel("Select an image in Inputs.")
+        self.source_label.setObjectName("muted")
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.source_label.setWordWrap(True)
+        self.source_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.source_label)
+        self.setup = QWidget()
+        setup = QVBoxLayout(self.setup)
+        setup.setContentsMargins(0, 0, 0, 0)
+        setup.setSpacing(4)
         form = QFormLayout()
-        self.model_combo = QComboBox()
+        self.model_combo = QComboBox(self.setup)
         if extraction:
             self.model_combo.addItem("MindGrab · multimodal brain extraction", "mindgrab")
+            self.model_combo.hide()
         else:
-            self.model_combo.addItem("MindMap fast · 18 classes", "mindmap-fast")
-            self.model_combo.addItem("MindMap · 18 classes", "mindmap")
-        form.addRow("Model", self.model_combo)
+            self.model_combo.addItem("MindMap fast", "mindmap-fast")
+            self.model_combo.addItem("MindMap", "mindmap")
+            self.model_combo.setToolTip("Both models produce 18 anatomical classes")
+            form.addRow("Model", self.model_combo)
         self.backend_combo = QComboBox()
         self.backend_combo.addItem("CPU · exact mode", "cpu")
-        self.backend_combo.addItem("Automatic hardware selection", "auto")
+        self.backend_combo.addItem("Automatic", "auto")
+        self.backend_combo.setToolTip("Choose exact CPU execution or automatic hardware selection")
         form.addRow("Compute", self.backend_combo)
-        self.name_edit = QLineEdit("Brain mask" if extraction else "Brain anatomy")
-        form.addRow("Output name", self.name_edit)
-        layout.addLayout(form)
-        self.confirm_t1 = QCheckBox("I confirm the displayed image is a 3D T1-weighted MRI")
+        setup.addLayout(form)
+        self.confirm_t1 = QCheckBox("I confirm this is 3D T1 MRI")
+        self.confirm_t1.setToolTip("For T1-weighted images. T2 and FLAIR are incompatible.")
         self.confirm_t1.setVisible(not extraction)
-        layout.addWidget(self.confirm_t1)
-        note = QLabel(
-            "Create an editable brain mask from the displayed observation. "
-            "The saved mask applies to all observations on this image grid."
-            if extraction
-            else "Create editable anatomical segments from a T1-weighted observation. "
-            "Review the labels before saving; T2 and FLAIR are not inputs for these models."
-        )
-        note.setWordWrap(True)
-        note.setObjectName("muted")
-        layout.addWidget(note)
-        self.label_combo = QComboBox()
-        self.label_combo.addItem("All labels", 0)
-        self.label_combo.setVisible(not extraction)
-        self.label_combo.currentIndexChanged.connect(lambda: controller.render())
-        layout.addWidget(self.label_combo)
-        row = QHBoxLayout()
+        setup.addWidget(self.confirm_t1)
         self.preview_button = QPushButton("Preview")
+        self.preview_button.setObjectName("primary")
         self.preview_button.clicked.connect(
             lambda: controller.preparation_actions.preview_brain(self)
         )
-        row.addWidget(self.preview_button)
+        setup.addWidget(self.preview_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.setup)
+
+        self.review = QWidget()
+        review = QVBoxLayout(self.review)
+        review.setContentsMargins(0, 0, 0, 0)
+        review.setSpacing(4)
+        fields = QFormLayout()
+        self.label_combo = QComboBox()
+        self.label_combo.addItem("All labels", 0)
+        self.label_combo.currentIndexChanged.connect(lambda: controller.render())
+        if extraction:
+            self.label_combo.setParent(self.review)
+            self.label_combo.hide()
+        else:
+            fields.addRow("Label", self.label_combo)
+        self.name_edit = QLineEdit("Brain mask" if extraction else "Brain anatomy")
+        fields.addRow("Output", self.name_edit)
+        review.addLayout(fields)
         self.review_check = QCheckBox(
             "I reviewed the mask" if extraction else "I reviewed the labels"
         )
+        self.review_check.setToolTip("Review the preview in all planes before saving")
         self.review_check.toggled.connect(lambda: controller._update_controls())
-        row.addWidget(self.review_check)
+        review.addWidget(self.review_check)
+        row = QHBoxLayout()
         self.save_button = QPushButton("Save mask" if extraction else "Save segments")
+        self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(lambda: controller.preparation_actions.save_brain(self))
         row.addWidget(self.save_button)
-        self.discard_button = QPushButton("Discard preview")
+        self.discard_button = QPushButton("Discard")
         self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
         row.addWidget(self.discard_button)
         row.addStretch()
-        layout.addLayout(row)
-        self.feedback = QLabel("Inference runs locally; original image intensities are preserved.")
+        review.addLayout(row)
+        self.feedback = QLabel()
         self.feedback.setObjectName("muted")
         self.feedback.setWordWrap(True)
-        layout.addWidget(self.feedback)
+        review.addWidget(self.feedback)
+        layout.addWidget(self.review)
+        self.review.hide()
         layout.addStretch()
         for combo in (self.model_combo, self.backend_combo):
             combo.currentIndexChanged.connect(self.parameters_changed)
@@ -98,11 +119,19 @@ class BrainOptions(QWidget):
             self._source_signature = signature
             with QSignalBlocker(self.confirm_t1):
                 self.confirm_t1.setChecked(False)
-        self.source_label.setText(
+        description = (
             f"{source.name} · observation {observation + 1} / {source.payload.observation_count}"
             if source
             else "Select an image in Inputs."
         )
+        self.source_label.setText(
+            f"Observation {observation + 1} / {source.payload.observation_count}"
+            if source
+            else description
+        )
+        self.source_label.setToolTip(description)
+        self.setup.setVisible(not has_preview)
+        self.review.setVisible(has_preview)
         self.preview_button.setEnabled(enabled and (self.extraction or self.confirm_t1.isChecked()))
         self.save_button.setEnabled(enabled and has_preview and self.review_check.isChecked())
         self.discard_button.setEnabled(enabled and has_preview)

@@ -370,22 +370,24 @@ class ProjectActions:
         if self.state.stage != "preparation" or self.window.task is not None:
             return None
         if not panel.preview_toggle.isChecked():
-            panel.feedback.setText("Preview hidden · the source images are unchanged.")
+            panel.feedback.setText("Preview hidden")
             return None
         acquisition = self.state.acquisition
         all_slices = panel.region_scope.currentIndex() == 1
         if self.rectangle_draft is not None:
             drawing_axis, drawing_index, bounds = self.rectangle_draft
-            panel.feedback.setText("Preview · release the mouse to save this ROI. Esc to cancel.")
+            panel.feedback.setText("Release to save · Esc to cancel")
             return rectangle_plane(
                 acquisition.shape, drawing_axis, drawing_index, bounds, all_slices, axis, index
             )
         if not panel.preview_active or panel.current_effect != "threshold":
-            panel.feedback.setText("Select Threshold or Rectangle to preview a new ROI.")
+            panel.feedback.setText(
+                "Drag on an image to draw an ROI." if panel.current_effect == "rectangle" else ""
+            )
             return None
         lower, upper = panel.threshold_lower.value(), panel.threshold_upper.value()
         if lower > upper:
-            panel.feedback.setText("Lower intensity must not exceed upper intensity.")
+            panel.feedback.setText("Lower bound exceeds upper bound")
             return None
         target_axis = panel.plane_combo.currentData()
         target_index = self.window.cursor_ijk[target_axis]
@@ -404,7 +406,7 @@ class ProjectActions:
                 shape[plane_axes.index(target_axis)] = len(coordinates)
                 mask &= (coordinates == target_index).reshape(shape)
         scope = "all slices" if all_slices else f"slice {target_index + 1}"
-        panel.feedback.setText(f"Live preview · plane {'IJK'[target_axis]} · {scope} · not saved")
+        panel.feedback.setText(f"Preview · {'IJK'[target_axis]} · {scope} · unsaved")
         return mask
 
     def rectangle(self, x0, y0, x1, y1, *, axis=2):

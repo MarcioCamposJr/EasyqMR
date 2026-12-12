@@ -1,6 +1,6 @@
 """Contextual processing tools and review controls below the acquisition views."""
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -17,14 +17,13 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QStackedWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from easyqmr.application.project import ObjectKind
 from easyqmr.ui.brain_options import BrainOptions
-from easyqmr.ui.icons import tool_icon
+from easyqmr.ui.preparation_tools import preparation_layout
 
 
 class ProcessingPanel(QWidget):
@@ -33,52 +32,23 @@ class ProcessingPanel(QWidget):
         self.controller = controller
         self._datasets = []
         self._signature = None
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        self.tools = QButtonGroup(self)
+        self.tool_search, self.tool_buttons, outer = preparation_layout(
+            self,
+            self.tools,
+            (("alignment", "Alignment"), ("brain", "Brain extraction")),
+            self.select_tool,
+        )
+        self.tool_buttons["alignment"].setToolTip("Register or resample images to a reference grid")
+        self.tool_buttons["brain"].setToolTip("Create an editable Brainchop MindGrab mask")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         scroll.setWidget(content)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
         layout = QHBoxLayout(content)
-        layout.setContentsMargins(14, 10, 14, 12)
-        layout.setSpacing(12)
-        palette = QVBoxLayout()
-        title = QLabel("PROCESSING TOOLS")
-        title.setObjectName("section")
-        palette.addWidget(title)
-        self.tools = QButtonGroup(self)
-        self.tool_buttons = {}
-        for name, text, icon, tooltip in [
-            (
-                "alignment",
-                "Alignment",
-                "alignment",
-                "Register images or resample onto a reference grid",
-            ),
-            (
-                "brain",
-                "Brain extraction",
-                "brain",
-                "Create an editable brain mask with Brainchop MindGrab",
-            ),
-        ]:
-            button = QToolButton()
-            button.setObjectName("segmentEffect")
-            button.setIcon(tool_icon(icon))
-            button.setIconSize(QSize(24, 24))
-            button.setText(text)
-            button.setToolTip(tooltip)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            button.setCheckable(True)
-            button.setMinimumSize(135, 46)
-            button.clicked.connect(lambda checked=False, tool=name: self.select_tool(tool))
-            self.tools.addButton(button)
-            self.tool_buttons[name] = button
-            palette.addWidget(button)
-        palette.addStretch()
-        layout.addLayout(palette)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.pages = QStackedWidget()
         self.alignment_page = QWidget()
         page = QVBoxLayout(self.alignment_page)

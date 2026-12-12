@@ -21,6 +21,57 @@ def alignment_inputs(window, series):
     return reference, moving
 
 
+def assert_panel_fits(panel, qt_app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QAbstractScrollArea, QWidget
+
+    qt_app.processEvents()
+    for widget in panel.findChildren(QWidget):
+        if widget.isVisible() and widget.window() is panel.window():
+            assert not isinstance(widget, QAbstractScrollArea)
+            assert panel.rect().contains(widget.rect().translated(widget.mapTo(panel, QPoint())))
+
+
+def test_preparation_tabs_have_matching_search_and_scroll_free_options(
+    desktop_window, series, qt_app
+):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFrame
+
+    window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
+    window.set_series(series, "Reference")
+    tabs = window.view.preparation_tabs
+    processing, segmentation = window.view.processing_panel, window.view.segmentation_panel
+    default_pages = processing.pages.currentWidget(), segmentation.current_effect
+    divider_positions = []
+    for panel, buttons in (
+        (processing, processing.tool_buttons),
+        (segmentation, segmentation.effect_buttons),
+    ):
+        tabs.setCurrentWidget(panel)
+        qt_app.processEvents()
+        divider_positions.append(panel.findChild(QFrame, "preparationDivider").x())
+        panel.tool_search.setFocus()
+        QTest.keyClicks(panel.tool_search, "bRaIn")
+        assert [name for name, button in buttons.items() if button.isVisible()] == ["brain"]
+        panel.tool_search.setText("unmatched")
+        assert all(button.isHidden() for button in buttons.values())
+        panel.tool_search.clear()
+        assert all(button.isVisible() for button in buttons.values())
+        if panel is segmentation:
+            assert_panel_fits(panel, qt_app)
+    assert divider_positions[0] == divider_positions[1]
+    assert (processing.pages.currentWidget(), segmentation.current_effect) == default_pages
+    segmentation.effect_buttons["rectangle"].click()
+    assert_panel_fits(segmentation, qt_app)
+    segmentation.effect_buttons["brain"].click()
+    assert_panel_fits(segmentation, qt_app)
+    tabs.setCurrentWidget(processing)
+    assert window.size() == window.minimumSize()
+
+
 def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(desktop_window, series):
     window = desktop_window
     reference, moving = alignment_inputs(window, series)
@@ -97,9 +148,13 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(desktop_wind
     np.testing.assert_array_equal(window.workspace.acquisition.data, acquisition.data)
 
 
-def test_anatomical_brainchop_tool_requires_explicit_t1_confirmation(desktop_window, monkeypatch):
+def test_anatomical_brainchop_tool_requires_explicit_t1_confirmation(
+    desktop_window, monkeypatch, qt_app
+):
     fake_engine(monkeypatch)
     window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
     window.set_acquisition(Acquisition(np.arange(125).reshape(5, 5, 5), np.eye(4)), "T1")
     window.view.preparation_tabs.setCurrentIndex(1)
     panel = window.view.segmentation_panel
@@ -111,6 +166,7 @@ def test_anatomical_brainchop_tool_requires_explicit_t1_confirmation(desktop_win
     options.preview_button.click()
     wait_task(window)
     assert options.label_combo.count() == 3
+    assert_panel_fits(panel, qt_app)
     options.label_combo.setCurrentIndex(1)
     options.review_check.setChecked(True)
     options.save_button.click()
@@ -139,10 +195,12 @@ def test_import_and_prepare_opens_alignment_without_combining_incompatible_image
 
     monkeypatch.setattr(AcquisitionEditor, "exec", review)
     window = desktop_window
+    window.view.processing_panel.tool_search.setText("brain")
     window.project_actions.review_import([("First", first), ("Second", second)])
     wait_task(window)
     panel = window.view.processing_panel
     assert window.view.preparation_tabs.currentWidget() is panel
+    assert not panel.tool_search.text()
     assert panel.moving_list.count() == 1 and len(panel.moving_ids()) == 1
     assert len(window.workspace.project.objects) == 2
     assert window.preparation_actions.preview is None

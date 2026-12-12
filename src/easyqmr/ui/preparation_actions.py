@@ -78,6 +78,7 @@ class PreparationActions:
         view.workspace_tabs.setCurrentIndex(0)
         view.preparation_tabs.setCurrentIndex(0)
         panel = view.processing_panel
+        panel.tool_search.clear()
         panel.select_tool("alignment")
         panel.sync(self.window.workspace.project, self.window.workspace.dataset_id)
         panel.select_inputs(ids)
@@ -195,10 +196,9 @@ class PreparationActions:
                     name = "Brain" if preview.model == "mindgrab" else BRAIN_LABELS[int(value)][0]
                     options.label_combo.addItem(name, int(value))
         options.review_check.setChecked(False)
-        options.feedback.setText(
-            f"Preview only · {np.count_nonzero(preview.labels):,} foreground voxels · "
-            f"{preview.provenance['output_provenance']}. Review before saving."
-        )
+        options.feedback.setText(f"Preview · {np.count_nonzero(preview.labels):,} voxels")
+        options.feedback.setToolTip(preview.provenance["output_provenance"])
+        self.window.statusBar().showMessage("Review the Brainchop preview before saving.")
         self.window.render()
 
     def save_brain(self, options):
@@ -219,7 +219,7 @@ class PreparationActions:
         self.window.workspace.activate_mask(nodes[0].id)
         self.window.display_mask()
         self.window.project_actions.refresh(changed=True)
-        options.feedback.setText(
+        self.window.statusBar().showMessage(
             f"Saved {len(nodes)} editable segment(s). Original intensities preserved."
         )
 
