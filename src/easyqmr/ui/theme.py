@@ -46,14 +46,23 @@ QLabel#fittedLegend { color: #5ec7b8; padding-left: 12px; }
 QDockWidget { font-size: 12px; font-weight: 600; }
 QDockWidget::title { background: #2a2d32; padding: 7px 10px; }
 QDockWidget::close-button, QDockWidget::float-button { padding: 3px; }
-QDockWidget[workflowSidebar="true"]::title { border: 1px solid #59616c; border-bottom: none; }
+QDockWidget[workflowSidebar="true"]::title { border: 3px solid #90aac5; border-bottom: none; }
 QFrame#sidebarContent {
-    background: #24272b; border: 1px solid #59616c; border-top: none;
+    background: #24272b; border: 3px solid #90aac5; border-top: none;
 }
+QDockWidget#acquisitionDock::title { background: #2b3744; }
+QDockWidget#preparedDock::title { background: #2b3a31; }
 QDockWidget#preparedDock::title, QDockWidget#preparedDock > QFrame#sidebarContent {
-    border-color: #768c81;
+    border-color: #a4c4ae;
 }
-QDockWidget#mapsDock::title, QDockWidget#mapsDock > QFrame#sidebarContent { border-color: #89819b; }
+QDockWidget#mapsDock::title { background: #372f41; }
+QDockWidget#mapsDock::title, QDockWidget#mapsDock > QFrame#sidebarContent {
+    border-color: #b9a6d1;
+}
+QDockWidget#resultsDock::title { background: #3b312a; }
+QDockWidget#resultsDock::title, QDockWidget#resultsDock > QFrame#sidebarContent {
+    border-color: #c9af97;
+}
 QPushButton, QToolButton {
     background: #30343a; border: 1px solid #41464e; border-radius: 3px;
     padding: 6px 10px; font-weight: 500;

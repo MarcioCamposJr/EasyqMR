@@ -89,6 +89,29 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert window.dockWidgetArea(prepared) == right
 
 
+def test_sidebar_colors_surround_panels_on_both_sides(desktop_window, qt_app):
+    window = desktop_window
+    window.show()
+    view = window.view
+    colors = ("#90aac5", "#a4c4ae", "#b9a6d1", "#c9af97")
+    for stage in range(view.workspace_tabs.count()):
+        view.workspace_tabs.setCurrentIndex(stage)
+        qt_app.processEvents()
+        docks = (view.input_dock, view.output_dock)
+        for dock, color in zip(docks, colors[stage : stage + 2], strict=True):
+            image = dock.grab().toImage()
+            width, height = image.width(), image.height()
+            # Fractional display scaling can blend the outermost pixel.
+            for inset in range(1, int(3 * image.devicePixelRatio())):
+                edges = (
+                    (width // 2, inset),
+                    (width // 2, height - 1 - inset),
+                    (inset, height // 2),
+                    (width - 1 - inset, height // 2),
+                )
+                assert all(image.pixelColor(x, y).name() == color for x, y in edges)
+
+
 def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt_app, monkeypatch):
     from PySide6.QtWidgets import QFileDialog, QToolButton
 

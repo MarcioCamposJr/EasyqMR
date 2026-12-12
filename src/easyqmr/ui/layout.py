@@ -479,7 +479,7 @@ class WorkspaceView(QWidget):
         content = QFrame()
         content.setObjectName("sidebarContent")
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(1, 0, 1, 1)
+        layout.setContentsMargins(3, 0, 3, 3)
         browser = self._object_browser(role)
         browser.itemClicked.connect(lambda *_: self.controller.project_actions.selected(browser))
         layout.addWidget(browser, 1)
