@@ -32,8 +32,13 @@ Follow these steps to get started with EasyqMR:
    cd EasyqMR
    ```
 
-2. Launch EasyqMR with uv. The first run installs the desktop dependencies and Brainchop for
-   brain extraction and anatomical segmentation.
+2. Launch EasyqMR with uv. The first run installs the desktop dependencies and Brainchop, plus
+   TotalSegmentator on x64 Windows, x64 or ARM64 Linux, and Apple Silicon with macOS 14 or newer.
    ```bash
    uv run easyqmr
    ```
+
+In **Preparation tools → Segmentation → TotalSegmentator**, select an MRI observation and click
+**Estimate**. Select a detected structure to review it in the viewer, then click **Save segment** to
+add an editable mask to the project. The tool uses the [TotalSegmentator MRI model](https://github.com/wasserth/TotalSegmentator#usage)
+in fast mode (3 mm) on the CPU. The first estimate downloads the model weights for local inference.

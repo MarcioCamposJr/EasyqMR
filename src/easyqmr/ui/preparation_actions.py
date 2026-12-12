@@ -4,8 +4,7 @@ import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
 from easyqmr.application.brain import (
-    BRAIN_LABELS,
-    BrainPreview,
+    ModelSegmentationPreview,
     prepare_brain,
     publish_brain,
     publish_brain_image,
@@ -14,6 +13,8 @@ from easyqmr.application.preparation import (
     prepare_alignment,
     publish_alignment,
 )
+from easyqmr.application.total_segmentation import prepare_total_segmentation, publish_total_segment
+from easyqmr.ui.model_segmentation_options import ModelSegmentationOptions
 
 
 class PreparationActions:
@@ -32,7 +33,7 @@ class PreparationActions:
         if previous is not None:
             with QSignalBlocker(previous.review_check):
                 previous.review_check.setChecked(False)
-            if previous is self.window.view.processing_panel.brain_options:
+            if isinstance(previous, ModelSegmentationOptions) and previous.inline:
                 previous.feedback.clear()
                 previous.feedback.setToolTip("")
             if redraw and hasattr(self.window, "project_actions"):
@@ -47,7 +48,7 @@ class PreparationActions:
         if self.preview:
             nodes = (
                 [self.preview.source]
-                if isinstance(self.preview, BrainPreview)
+                if isinstance(self.preview, ModelSegmentationPreview)
                 else [
                     self.preview.reference,
                     *(node for node, _ in self.preview.images),
@@ -75,7 +76,12 @@ class PreparationActions:
         panel.iterations_spin.setEnabled(panel.method_combo.currentData() == "rigid")
         source = project.objects.get(window.workspace.dataset_id)
         observation = max(0, window.view.echo_combo.currentIndex())
-        for options in (panel.brain_options, window.view.segmentation_panel.brain_options):
+        segmentation = window.view.segmentation_panel
+        for options in (
+            panel.brain_options,
+            segmentation.brain_options,
+            segmentation.total_options,
+        ):
             options.update_state(
                 enabled=enabled,
                 source=source,
@@ -170,43 +176,57 @@ class PreparationActions:
         self.window.view.output_browser.select_object(nodes[-1].id)
         self.window.statusBar().showMessage("Prepared outputs saved. Original images preserved.")
 
-    def preview_brain(self, options):
+    def preview_model(self, options):
         window = self.window
         if window.task is not None or window.workspace.acquisition is None:
             return
-        model, backend = options.model_combo.currentData(), options.backend_combo.currentData()
-        confirmed = options.confirm_t1.isChecked()
         observation = max(0, window.view.echo_combo.currentIndex())
         project, dataset_id = window.workspace.project, window.workspace.dataset_id
+        if options.total_segmentation:
+            prepare = prepare_total_segmentation
+            settings = {}
+            message = "Estimating MRI segmentation… Model weights download on first use."
+        else:
+            prepare = prepare_brain
+            settings = {
+                "model": options.model_combo.currentData(),
+                "backend": options.backend_combo.currentData(),
+                "confirmed_t1": options.confirm_t1.isChecked(),
+            }
+            message = (
+                "Estimating brain extraction…"
+                if options.extraction
+                else "Running Brainchop locally…"
+            )
         window.cancel_segmentation_preview()
         window.hide_mask()
         window._start_task(
-            lambda progress, cancelled: prepare_brain(
+            lambda progress, cancelled: prepare(
                 project,
                 dataset_id,
-                model=model,
-                backend=backend,
                 observation=observation,
-                confirmed_t1=confirmed,
                 progress=progress,
                 cancelled=cancelled,
+                **settings,
             ),
-            lambda result: self._brain_ready(result, options),
-            "Estimating brain extraction…" if options.extraction else "Running Brainchop locally…",
+            lambda result: self._model_ready(result, options),
+            message,
             cancellable=True,
-            panel=options if options.extraction else None,
+            panel=options if options.inline else None,
         )
 
-    def _brain_ready(self, preview, options):
+    def _model_ready(self, preview, options):
         self.preview, self.owner = preview, options
         with QSignalBlocker(options.label_combo):
             options.label_combo.clear()
             options.label_combo.addItem("All labels", 0)
-            for value in np.unique(preview.labels):
-                if value:
-                    name = "Brain" if preview.model == "mindgrab" else BRAIN_LABELS[int(value)][0]
-                    options.label_combo.addItem(name, int(value))
+            for value, name in preview.regions.items():
+                options.label_combo.addItem(name, value)
         options.review_check.setChecked(False)
+        if options.total_segmentation:
+            options.feedback.setText("Select a structure to review and save it as a segment.")
+            self.window.render()
+            return
         status = "Estimate ready · review before applying" if options.extraction else "Preview"
         count = np.count_nonzero(preview.labels)
         options.feedback.setText(status if options.extraction else f"{status} · {count:,} voxels")
@@ -215,17 +235,27 @@ class PreparationActions:
             self.window.statusBar().showMessage("Review the Brainchop preview before saving.")
         self.window.render()
 
-    def save_brain(self, options, *, as_image=False):
+    def save_model(self, options, *, as_image=False):
         if (
             self.window.task is not None
             or self.owner is not options
-            or (not options.extraction and not options.review_check.isChecked())
+            or not (options.apply_button if as_image else options.save_button).isEnabled()
         ):
             return
         window = self.window
         preview = self.preview
         publish = publish_brain_image if as_image else publish_brain
         try:
+            if options.total_segmentation:
+                node = publish_total_segment(
+                    window.workspace.project, preview, options.label_combo.currentData()
+                )
+                with QSignalBlocker(options.label_combo):
+                    options.label_combo.setCurrentIndex(-1)
+                window.workspace.activate_mask(node.id)
+                window.display_mask(created=True)
+                options.feedback.setText(f"Saved {node.name}.")
+                return
             result = publish(window.workspace.project, preview, options.name_edit.text())
         except ValueError as error:
             window._show_error(str(error))
@@ -249,21 +279,24 @@ class PreparationActions:
         if self.preview is None or window.workspace.stage != "preparation":
             return None
         view = window.view
-        if isinstance(self.preview, BrainPreview):
+        if isinstance(self.preview, ModelSegmentationPreview):
             owner_visible = (
                 view.preparation_tabs.currentWidget() is view.processing_panel
                 and view.processing_panel.pages.currentWidget() is self.owner
             ) or (
                 view.preparation_tabs.currentWidget() is view.segmentation_panel
-                and view.segmentation_panel.current_effect == "brain"
-                and view.segmentation_panel.brain_options is self.owner
+                and self.owner.isVisibleTo(view.segmentation_panel)
             )
             if not owner_visible or window.workspace.dataset_id != self.preview.source.id:
                 return None
             selected = self.owner.label_combo.currentData()
+            if self.owner.total_segmentation and selected is None:
+                return None
             labels = np.take(self.preview.labels, position, axis=axis)
             mask = labels == selected if selected else labels != 0
             title = "Brain extraction estimate" if self.owner.extraction else "Brainchop preview"
+            if self.owner.total_segmentation:
+                title = "TotalSegmentator preview"
             return plane, None, title, mask
         panel = view.processing_panel
         if (

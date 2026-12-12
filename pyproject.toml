@@ -25,10 +25,14 @@ dependencies = [
 [project.optional-dependencies]
 desktop = ["PySide6-Essentials>=6.7,<7", "vtk>=9.5,<10", "SimpleITK>=2.5,<3"]
 brain = ["brainchop==1.1.7"]
+totalsegmentator = ["TotalSegmentator==2.18.0", "torch>=2.6"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "build>=1.2,<2"]
 
 [dependency-groups]
-app = ["easyqmr[desktop,brain]"]
+app = [
+    "easyqmr[desktop,brain]",
+    "easyqmr[totalsegmentator]; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/MarcioCamposJr/EasyqMR"
@@ -40,6 +44,14 @@ easyqmr-map = "easyqmr.cli:main"
 
 [tool.uv]
 default-groups = ["app"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/easyqmr"]

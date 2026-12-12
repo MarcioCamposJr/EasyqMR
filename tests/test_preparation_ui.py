@@ -1,7 +1,12 @@
+import json
 import os
+import sys
 from dataclasses import replace
+from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
+import nibabel as nib
 import numpy as np
 import pytest
 from test_brain import fake_engine
@@ -51,6 +56,7 @@ def test_preparation_tabs_have_matching_search_and_scroll_free_options(
     for panel, buttons, query, expected in (
         (processing, processing.tool_buttons, "bRaIn", "brain"),
         (segmentation, segmentation.effect_buttons, "bRaIn", "brain"),
+        (segmentation, segmentation.effect_buttons, "ToTaL", "total_segmentation"),
         (refinement, refinement.effect_buttons, "LaRgEsT", "largest region"),
     ):
         tabs.setCurrentWidget(panel)
@@ -75,6 +81,77 @@ def test_preparation_tabs_have_matching_search_and_scroll_free_options(
     processing.tool_buttons["brain"].click()
     assert_panel_fits(processing, qt_app)
     assert window.size() == window.minimumSize()
+
+
+def test_totalsegmentator_reviews_and_saves_individual_structures(
+    desktop_window, series, qt_app, monkeypatch, tmp_path
+):
+    from easyqmr.application import total_segmentation
+
+    window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
+    window.set_series(series, "MRI")
+    window.view.echo_combo.setCurrentIndex(1)
+    panel = window.view.segmentation_panel
+    window.view.preparation_tabs.setCurrentWidget(panel)
+    panel.effect_buttons["total_segmentation"].click()
+    options = panel.total_options
+    assert options.save_button.isVisible() and not options.save_button.isEnabled()
+    assert_panel_fits(panel, qt_app)
+
+    calls = []
+
+    def run(command, log, cancelled, *, env, workers):
+        calls.append(command)
+        assert workers and command[command.index("--task") + 1] == "total_mr"
+        assert command[command.index("--device") + 1] == "cpu"
+        assert "--fast" in command and "--ml" in command
+        config = Path(env["TOTALSEG_HOME_DIR"]) / "config.json"
+        assert not json.loads(config.read_text(encoding="utf-8"))["send_usage_stats"]
+        Path(env["TOTALSEG_WEIGHTS_PATH"]).mkdir()
+        source = nib.load(command[command.index("-i") + 1])
+        np.testing.assert_allclose(source.get_fdata(), series.data[..., 1])
+        labels = np.zeros(source.shape, dtype=np.uint8)
+        labels[1, 1, 1] = 1
+        labels[2, 1, 1] = 5
+        nib.save(nib.Nifti1Image(labels, source.affine), command[command.index("-o") + 1])
+        return 0
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(total_segmentation, "version", lambda _: "2.18.0")
+    monkeypatch.setattr(total_segmentation, "_run_native", run)
+    monkeypatch.setitem(
+        sys.modules,
+        "totalsegmentator.map_to_binary",
+        SimpleNamespace(class_map={"total_mr": {1: "spleen", 5: "liver"}}),
+    )
+    options.preview_button.click()
+    assert options.progress.isVisible() and options.cancel_button.isEnabled()
+    wait_task(window)
+    assert len(calls) == 1 and not options.progress.isVisible()
+    project = window.workspace.project
+    assert not list(project.items(ObjectKind.SEGMENTATION))
+    assert not options.save_button.isEnabled()
+    assert_panel_fits(panel, qt_app)
+    assert not Path(calls[0][calls[0].index("-i") + 1]).exists()
+    assert (tmp_path / ".easyqmr/totalsegmentator/2.18.0/total_mr-fast").is_dir()
+
+    for label, name, voxel in ((5, "Liver", (2, 1, 1)), (1, "Spleen", (1, 1, 1))):
+        options.label_combo.setCurrentIndex(options.label_combo.findData(label))
+        assert options.save_button.isEnabled()
+        options.save_button.click()
+        node = project.get(window.workspace.mask_id)
+        assert node.name == name and node.payload.observation_index == 1
+        assert node.payload.mask.sum() == 1 and node.payload.mask[voxel]
+        method = json.loads(node.payload.method)
+        assert method["label_value"] == label and method["device"] == "cpu"
+        assert not options.save_button.isEnabled() and window._mask_selected()
+        window.hide_mask()
+        assert not window._mask_selected()
+        assert window.preparation_actions.display_plane(series.data[:, :, 1, 1], 2, 1) is None
+    assert len(list(project.items(ObjectKind.SEGMENTATION))) == 2
+    assert len(calls) == 1
 
 
 def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(

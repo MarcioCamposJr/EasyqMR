@@ -1,4 +1,4 @@
-"""Shared controls for local brain extraction and anatomical segmentation."""
+"""Shared controls for local model-based segmentation."""
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
@@ -16,11 +16,13 @@ from PySide6.QtWidgets import (
 )
 
 
-class BrainOptions(QWidget):
-    def __init__(self, controller, *, extraction=False):
+class ModelSegmentationOptions(QWidget):
+    def __init__(self, controller, *, extraction=False, total_segmentation=False):
         super().__init__()
         self.controller = controller
         self.extraction = extraction
+        self.total_segmentation = total_segmentation
+        self.inline = extraction or total_segmentation
         self._source_signature = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -43,7 +45,7 @@ class BrainOptions(QWidget):
         if extraction:
             self.model_combo.addItem("MindGrab · multimodal brain extraction", "mindgrab")
             self.model_combo.hide()
-        else:
+        elif not total_segmentation:
             self.model_combo.addItem("MindMap fast", "mindmap-fast")
             self.model_combo.addItem("MindMap", "mindmap")
             self.model_combo.setToolTip("Both models produce 18 anatomical classes")
@@ -52,20 +54,26 @@ class BrainOptions(QWidget):
         self.backend_combo.addItem("CPU · exact mode", "cpu")
         self.backend_combo.addItem("Automatic", "auto")
         self.backend_combo.setToolTip("Choose exact CPU execution or automatic hardware selection")
-        form.addRow("Compute", self.backend_combo)
+        if total_segmentation:
+            self.backend_combo.setParent(self.setup)
+            self.backend_combo.hide()
+            self.model_combo.hide()
+            form.addRow(QLabel("MRI · Fast model (3 mm) · CPU"))
+        else:
+            form.addRow("Compute", self.backend_combo)
         setup.addLayout(form)
         self.confirm_t1 = QCheckBox("I confirm this is 3D T1 MRI")
         self.confirm_t1.setToolTip("For T1-weighted images. T2 and FLAIR are incompatible.")
-        self.confirm_t1.setVisible(not extraction)
+        self.confirm_t1.setVisible(not self.inline)
         setup.addWidget(self.confirm_t1)
-        self.preview_button = QPushButton("Estimate" if extraction else "Preview")
+        self.preview_button = QPushButton("Estimate" if self.inline else "Preview")
         self.preview_button.setObjectName("primary")
         self.preview_button.clicked.connect(
-            lambda: controller.preparation_actions.preview_brain(self)
+            lambda: controller.preparation_actions.preview_model(self)
         )
         self.discard_button = QPushButton("Discard")
         self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
-        if extraction:
+        if self.inline:
             row = QHBoxLayout()
             row.addWidget(self.preview_button)
             row.addWidget(self.discard_button)
@@ -82,19 +90,25 @@ class BrainOptions(QWidget):
         fields = QFormLayout()
         self.label_combo = QComboBox()
         self.label_combo.addItem("All labels", 0)
-        self.label_combo.currentIndexChanged.connect(lambda: controller.render())
+        if total_segmentation:
+            self.label_combo.setPlaceholderText("Choose a structure")
+        self.label_combo.currentIndexChanged.connect(self.label_changed)
         if extraction:
             self.label_combo.setParent(self.review)
             self.label_combo.hide()
         else:
-            fields.addRow("Label", self.label_combo)
+            fields.addRow("Structure" if total_segmentation else "Label", self.label_combo)
         self.name_edit = QLineEdit("Brain extraction" if extraction else "Brain anatomy")
-        fields.addRow("Output", self.name_edit)
+        if total_segmentation:
+            self.name_edit.setParent(self.review)
+            self.name_edit.hide()
+        else:
+            fields.addRow("Output", self.name_edit)
         review.addLayout(fields)
         self.review_check = QCheckBox("I reviewed the labels")
         self.review_check.setToolTip("Review the preview in all planes before saving")
         self.review_check.toggled.connect(lambda: controller._update_controls())
-        self.review_check.setVisible(not extraction)
+        self.review_check.setVisible(not self.inline)
         review.addWidget(self.review_check)
         row = QHBoxLayout()
         if extraction:
@@ -102,14 +116,16 @@ class BrainOptions(QWidget):
             self.apply_button.setObjectName("primary")
             self.apply_button.setToolTip("Open a new image with the background removed")
             self.apply_button.clicked.connect(
-                lambda: controller.preparation_actions.save_brain(self, as_image=True)
+                lambda: controller.preparation_actions.save_model(self, as_image=True)
             )
             row.addWidget(self.apply_button)
-        self.save_button = QPushButton("Save mask" if extraction else "Save segments")
-        self.save_button.clicked.connect(lambda: controller.preparation_actions.save_brain(self))
+        save_title = "Save segment" if total_segmentation else "Save segments"
+        self.save_button = QPushButton("Save mask" if extraction else save_title)
+        self.save_button.clicked.connect(lambda: controller.preparation_actions.save_model(self))
         row.addWidget(self.save_button)
         if not extraction:
             self.save_button.setObjectName("primary")
+        if not self.inline:
             row.addWidget(self.discard_button)
         row.addStretch()
         review.addLayout(row)
@@ -118,13 +134,15 @@ class BrainOptions(QWidget):
         self.feedback.setWordWrap(True)
         review.addWidget(self.feedback)
         layout.addWidget(self.review)
-        if extraction:
+        if self.inline:
             self.progress_controls = QWidget()
             progress_row = QHBoxLayout(self.progress_controls)
             progress_row.setContentsMargins(0, 0, 0, 0)
             self.progress = QProgressBar()
             self.progress.setTextVisible(False)
-            self.progress.setAccessibleName("Brain extraction progress")
+            self.progress.setAccessibleName(
+                "TotalSegmentator progress" if total_segmentation else "Brain extraction progress"
+            )
             progress_row.addWidget(self.progress, 1)
             self.cancel_button = QPushButton("Cancel")
             self.cancel_button.clicked.connect(controller.cancel_task)
@@ -137,6 +155,12 @@ class BrainOptions(QWidget):
         for combo in (self.model_combo, self.backend_combo):
             combo.currentIndexChanged.connect(self.parameters_changed)
         self.confirm_t1.toggled.connect(self.parameters_changed)
+
+    def label_changed(self):
+        if self.total_segmentation:
+            self.controller.hide_mask()
+            self.controller._update_controls()
+        self.controller.render()
 
     def parameters_changed(self):
         if hasattr(self.controller, "preparation_actions"):
@@ -160,13 +184,17 @@ class BrainOptions(QWidget):
             else description
         )
         self.source_label.setToolTip(description)
-        self.setup.setVisible(self.extraction or not has_preview)
-        self.review.setVisible(self.extraction or has_preview)
+        self.setup.setVisible(self.inline or not has_preview)
+        self.review.setVisible(self.inline or has_preview)
         self.backend_combo.setEnabled(enabled)
         self.name_edit.setEnabled(enabled and has_preview)
         self.review_check.setEnabled(enabled and has_preview)
-        self.preview_button.setEnabled(enabled and (self.extraction or self.confirm_t1.isChecked()))
-        can_save = enabled and has_preview and (self.extraction or self.review_check.isChecked())
+        self.preview_button.setEnabled(enabled and (self.inline or self.confirm_t1.isChecked()))
+        reviewed = self.inline or self.review_check.isChecked()
+        if self.total_segmentation:
+            self.label_combo.setEnabled(enabled and has_preview)
+            reviewed = bool(self.label_combo.currentData())
+        can_save = enabled and has_preview and reviewed
         self.save_button.setEnabled(can_save)
         if self.extraction:
             self.apply_button.setEnabled(can_save)

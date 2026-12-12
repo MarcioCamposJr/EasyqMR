@@ -21,7 +21,7 @@ def preparation_layout(panel, group, tools, select):
     layout.setContentsMargins(10, 8, 10, 8)
     layout.setSpacing(10)
     palette = QWidget()
-    palette.setFixedWidth(130)
+    palette.setFixedWidth(144)
     layout.addWidget(palette)
     choices = QVBoxLayout(palette)
     choices.setContentsMargins(0, 0, 0, 0)

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from easyqmr.application.project import ObjectKind
-from easyqmr.ui.brain_options import BrainOptions
+from easyqmr.ui.model_segmentation_options import ModelSegmentationOptions
 from easyqmr.ui.preparation_tools import preparation_layout
 
 
@@ -166,7 +166,7 @@ class ProcessingPanel(QWidget):
         self.comparison_controls.hide()
         page.addStretch()
         self.pages.addWidget(self.alignment_page)
-        self.brain_options = BrainOptions(controller, extraction=True)
+        self.brain_options = ModelSegmentationOptions(controller, extraction=True)
         self.pages.addWidget(self.brain_options)
         layout.addWidget(self.pages, 1)
         self.tool_buttons["alignment"].setChecked(True)

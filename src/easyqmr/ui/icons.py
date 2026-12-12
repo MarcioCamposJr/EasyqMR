@@ -148,6 +148,9 @@ def tool_icon(name):
             brain.lineTo(12, 5)
             painter.drawPath(brain)
             paths = [[(5, 10), (8, 10), (9, 13)], [(19, 10), (16, 10), (15, 13)]]
+        elif name == "total_segmentation":
+            painter.drawEllipse(QRectF(9, 2, 6, 6))
+            paths = [[(6, 16), (8, 10), (16, 10), (18, 16)], [(9, 22), (12, 14), (15, 22)]]
         elif name == "largest region":
             painter.drawEllipse(QRectF(3, 5, 12, 12))
             painter.drawEllipse(QRectF(17, 15, 4, 4))

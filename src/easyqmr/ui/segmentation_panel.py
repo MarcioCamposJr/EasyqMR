@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from easyqmr.ui.brain_options import BrainOptions
 from easyqmr.ui.icons import tool_icon
+from easyqmr.ui.model_segmentation_options import ModelSegmentationOptions
 from easyqmr.ui.preparation_tools import preparation_layout
 from easyqmr.ui.threshold_slider import ThresholdSlider
 
@@ -67,7 +67,12 @@ class SegmentationPanel(QWidget):
         self.tool_search, self.effect_buttons, options = preparation_layout(
             self,
             self.effect_group,
-            (("threshold", "Threshold"), ("rectangle", "Rectangle"), ("brain", "Brainchop")),
+            (
+                ("threshold", "Threshold"),
+                ("rectangle", "Rectangle"),
+                ("brain", "Brainchop"),
+                ("total_segmentation", "TotalSegmentator"),
+            ),
             self.select_effect,
         )
         self.segment_header = SegmentHeader(controller)
@@ -88,8 +93,10 @@ class SegmentationPanel(QWidget):
         bounds.addRow("Lower", self.threshold_lower)
         bounds.addRow("Upper", self.threshold_upper)
         options.addWidget(self.threshold_options)
-        self.brain_options = BrainOptions(controller)
+        self.brain_options = ModelSegmentationOptions(controller)
         options.addWidget(self.brain_options)
+        self.total_options = ModelSegmentationOptions(controller, total_segmentation=True)
+        options.addWidget(self.total_options)
         self.region_scope = QComboBox()
         self.region_scope.addItem("All slices")
         for axis in (2, 1, 0):
@@ -171,6 +178,7 @@ class SegmentationPanel(QWidget):
             "The saved ROI applies to all images in this set.",
             "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
             "then review and refine the saved segments.",
+            "total_segmentation": "Segment anatomical structures in the current MRI observation.",
         }
         for key, button in self.effect_buttons.items():
             button.setToolTip(descriptions[key])
@@ -178,13 +186,14 @@ class SegmentationPanel(QWidget):
         self.effect_title.setToolTip(descriptions[name])
         self.threshold_options.setVisible(name == "threshold")
         self.brain_options.setVisible(name == "brain")
-        self.effect_controls.setVisible(name != "brain")
+        self.total_options.setVisible(name == "total_segmentation")
+        self.effect_controls.setVisible(name in ("threshold", "rectangle"))
         self.scope_options.setVisible(name in ("threshold", "rectangle"))
         self.preview_toggle.setVisible(name in ("threshold", "rectangle"))
         self.cancel_button.setVisible(name in ("threshold", "rectangle"))
         self.apply_button.setVisible(name == "threshold")
         if activate:
-            self.preview_active = name != "brain"
+            self.preview_active = name in ("threshold", "rectangle")
             self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
             self.controller._update_controls()
             self.controller.render()
@@ -210,7 +219,7 @@ class SegmentationPanel(QWidget):
             self.apply_button.hide()
 
     def update_state(self, *, enabled, mask_id, editor, description):
-        self.setEnabled(enabled)
+        self.setEnabled(enabled or self.controller._task_panel is self.total_options)
         self.segment_header.update_state(mask_id, editor, description)
 
     def apply(self):

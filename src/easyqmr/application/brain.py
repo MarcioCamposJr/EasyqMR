@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass, replace
@@ -39,20 +40,23 @@ BRAIN_LABELS = (
 
 
 @dataclass(frozen=True)
-class BrainPreview:
+class ModelSegmentationPreview:
     source: ProjectObject
     labels: np.ndarray
     model: str
     observation: int
     provenance: dict
+    regions: dict[int, str]
 
 
-def _run_native(command, log, cancelled):
+def _run_native(command, log, cancelled, *, env=None, workers=False):
     process = subprocess.Popen(
         command,
         stdout=log,
         stderr=subprocess.STDOUT,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        env=env,
+        start_new_session=workers and os.name != "nt",
     )
     try:
         while True:
@@ -63,7 +67,27 @@ def _run_native(command, log, cancelled):
                 pass
     finally:
         if process.poll() is None:
-            process.terminate()
+            if workers and os.name == "nt":
+                subprocess.run(
+                    [
+                        str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
+                        "/F",
+                        "/T",
+                        "/PID",
+                        str(process.pid),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    check=False,
+                )
+            elif workers:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if process.poll() is None:
+                process.terminate()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -154,16 +178,23 @@ def prepare_brain(
             "output_provenance": descriptor,
             "observation": observation,
         }
-        preview = BrainPreview(node, readonly(labels, np.uint16), model, observation, provenance)
+        regions = (
+            {1: "Brain"}
+            if model == "mindgrab"
+            else {int(value): BRAIN_LABELS[int(value)][0] for value in np.unique(labels) if value}
+        )
+        preview = ModelSegmentationPreview(
+            node, readonly(labels, np.uint16), model, observation, provenance, regions
+        )
     if progress:
         progress(1, 1)
     return preview
 
 
-def _preview_source(project, preview):
+def preview_source(project, preview):
     node = project.objects.get(preview.source.id)
     if node is None or node.revision != preview.source.revision:
-        raise ValueError("The input changed. Run a new Brainchop estimate before saving.")
+        raise ValueError("The input changed. Run a new estimate before saving.")
     return node
 
 
@@ -172,7 +203,7 @@ def publish_brain_image(project, preview, name):
         raise ValueError("Enter an output name.")
     if preview.model != "mindgrab":
         raise ValueError("Only brain extraction can be applied to an image.")
-    node = _preview_source(project, preview)
+    node = preview_source(project, preview)
     source = node.payload
     mask = preview.labels != 0
     mask = mask.reshape(source.shape + (1,) * (source.data.ndim - 3))
@@ -197,7 +228,7 @@ def publish_brain_image(project, preview, name):
 def publish_brain(project, preview, name):
     if not name.strip():
         raise ValueError("Enter a segmentation name.")
-    node = _preview_source(project, preview)
+    node = preview_source(project, preview)
     labels = [int(value) for value in np.unique(preview.labels) if value]
     return [
         project.add_segmentation(

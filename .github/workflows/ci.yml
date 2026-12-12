@@ -24,6 +24,7 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --python ${{ matrix.python }} --extra dev
       - run: uv run --no-sync python -c "import PySide6.QtWidgets, vtkmodules.vtkCommonCore, SimpleITK, brainchop_cli.native"
+      - run: uv run --no-sync python -m totalsegmentator.bin.TotalSegmentator --list-classes total_mr
       - run: uv run --no-sync ruff check src/easyqmr tests
       - run: uv run --no-sync ruff format --check src/easyqmr tests
       - run: uv run --no-sync python -m pytest -q
