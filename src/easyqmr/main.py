@@ -9,8 +9,8 @@ def main() -> int:
         from vtkmodules.vtkCommonCore import vtkVersion  # noqa: F401
     except ImportError:
         print(
-            "Run with desktop support: uv run --extra desktop easyqmr\n"
-            'To install with pip, run from the project: pip install ".[desktop]"',
+            "Run from the project directory with uv run easyqmr.\n"
+            'To install with pip, run pip install ".[desktop,brain]".',
             file=sys.stderr,
         )
         return 2

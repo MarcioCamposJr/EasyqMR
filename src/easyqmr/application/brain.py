@@ -91,7 +91,9 @@ def prepare_brain(
     try:
         from brainchop_cli.native import find_executable
     except ImportError:
-        raise ValueError("Install the optional EasyqMR brain extra to enable Brainchop.") from None
+        raise ValueError(
+            "Brainchop is missing. Run uv run easyqmr or install easyqmr[brain]."
+        ) from None
     node = project.get(dataset_id, ObjectKind.DATASET)
     acquisition = node.payload
     if not 0 <= observation < acquisition.observation_count:

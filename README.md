@@ -32,7 +32,8 @@ Follow these steps to get started with EasyqMR:
    cd EasyqMR
    ```
 
-2. Install the desktop dependencies and launch EasyqMR with uv:
+2. Launch EasyqMR with uv. The first run installs the desktop dependencies and Brainchop for
+   brain extraction and anatomical segmentation.
    ```bash
-   uv run --extra desktop easyqmr
+   uv run easyqmr
    ```

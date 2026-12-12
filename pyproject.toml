@@ -27,6 +27,9 @@ desktop = ["PySide6-Essentials>=6.7,<7", "vtk>=9.5,<10", "SimpleITK>=2.5,<3"]
 brain = ["brainchop==1.1.7"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "build>=1.2,<2"]
 
+[dependency-groups]
+app = ["easyqmr[desktop,brain]"]
+
 [project.urls]
 "Homepage" = "https://github.com/MarcioCamposJr/EasyqMR"
 "Bug Tracker" = "https://github.com/MarcioCamposJr/EasyqMR/issues"
@@ -34,6 +37,9 @@ dev = ["pytest>=8,<10", "ruff>=0.9,<1", "build>=1.2,<2"]
 [project.scripts]
 easyqmr = "easyqmr.main:main"
 easyqmr-map = "easyqmr.cli:main"
+
+[tool.uv]
+default-groups = ["app"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/easyqmr"]

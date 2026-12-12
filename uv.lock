@@ -245,6 +245,11 @@ dev = [
     { name = "ruff" },
 ]
 
+[package.dev-dependencies]
+app = [
+    { name = "easyqmr", extra = ["brain", "desktop"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "brainchop", marker = "extra == 'brain'", specifier = "==1.1.7" },
@@ -260,6 +265,9 @@ requires-dist = [
     { name = "vtk", marker = "extra == 'desktop'", specifier = ">=9.5,<10" },
 ]
 provides-extras = ["desktop", "brain", "dev"]
+
+[package.metadata.requires-dev]
+app = [{ name = "easyqmr", extras = ["desktop", "brain"] }]
 
 [[package]]
 name = "fonttools"
