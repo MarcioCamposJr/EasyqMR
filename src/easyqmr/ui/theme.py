@@ -133,7 +133,14 @@ QLabel#scaleLabel { color: #99a4b1; padding: 2px 6px; font-size: 10px; }
 QLabel#imageCoordinates { background: #000000; color: #99a4b1; }
 QComboBox#planeSelector { background: #000000; border: none; padding: 2px; min-height: 16px; }
 QComboBox#planeSelector:hover { background: #1c1f23; }
-QMenuBar, QMenu { background: #25282c; color: #dfe3e8; }
-QMenuBar::item:selected, QMenu::item:selected { background: #3a434b; }
+QMenuBar {
+    background: #282c31; color: #dfe3e8; border-bottom: 1px solid #444d58;
+    padding: 0 6px; spacing: 3px;
+}
+QMenuBar::item { padding: 4px 11px; margin: 2px 0; border-radius: 4px; background: transparent; }
+QMenuBar::item:selected { background: #373f48; }
+QMenuBar::item:pressed { background: #414c58; }
+QMenu { background: #25282c; color: #dfe3e8; }
+QMenu::item:selected { background: #3a434b; }
 QToolTip { background: #34383e; color: #f0f2f4; border: 1px solid #525963; padding: 5px; }
 """
