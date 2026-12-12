@@ -18,7 +18,22 @@ from easyqmr.core.acquisition import readonly, same_geometry
 TASK = "total_mr"
 
 
-def prepare_total_segmentation(project, dataset_id, *, observation, progress, cancelled):
+def _compute_device(backend):
+    if backend == "cpu":
+        return "cpu"
+    import torch
+
+    if torch.cuda.is_available():
+        return "gpu"
+    if backend == "cuda":
+        raise ValueError(
+            "CUDA is unavailable. Use Automatic or launch EasyqMR with "
+            "uv run --no-group cpu --group cuda easyqmr."
+        )
+    return "cpu"
+
+
+def prepare_total_segmentation(project, dataset_id, *, observation, backend, progress, cancelled):
     try:
         engine_version = version("TotalSegmentator")
         from totalsegmentator.map_to_binary import class_map
@@ -37,6 +52,7 @@ def prepare_total_segmentation(project, dataset_id, *, observation, progress, ca
     if not np.isfinite(volume).all() or volume.min() == volume.max():
         raise ValueError("TotalSegmentator requires a finite image with varying intensities.")
     check_cancelled(cancelled)
+    device = _compute_device(backend)
 
     cache = Path.home() / ".easyqmr" / "totalsegmentator" / engine_version
     cache.mkdir(parents=True, exist_ok=True)
@@ -73,7 +89,7 @@ def prepare_total_segmentation(project, dataset_id, *, observation, progress, ca
             "--ml",
             "--fast",
             "--device",
-            "cpu",
+            device,
             "--nr_thr_saving",
             "1",
         ]
@@ -105,7 +121,7 @@ def prepare_total_segmentation(project, dataset_id, *, observation, progress, ca
                 "version": engine_version,
                 "model": TASK,
                 "resolution_mm": 3,
-                "device": "cpu",
+                "device": "cuda" if device == "gpu" else "cpu",
                 "observation": observation,
             },
             {int(value): names[value].replace("_", " ").capitalize() for value in sorted(values)},

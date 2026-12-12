@@ -33,6 +33,14 @@ app = [
     "easyqmr[desktop,brain]",
     "easyqmr[totalsegmentator]; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
+cpu = [
+    "torch>=2.6; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
+    "torchvision; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
+]
+cuda = [
+    "torch>=2.6; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+    "torchvision; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/MarcioCamposJr/EasyqMR"
@@ -43,14 +51,27 @@ easyqmr = "easyqmr.main:main"
 easyqmr-map = "easyqmr.cli:main"
 
 [tool.uv]
-default-groups = ["app"]
+default-groups = ["app", "cpu"]
+conflicts = [[{ group = "cpu" }, { group = "cuda" }]]
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu130", group = "cuda" },
+]
+torchvision = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu130", group = "cuda" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [tool.hatch.build.targets.wheel]

@@ -41,4 +41,14 @@ Follow these steps to get started with EasyqMR:
 In **Preparation tools → Segmentation → TotalSegmentator**, select an MRI observation and click
 **Estimate**. Select a detected structure to review it in the viewer, then click **Save segment** to
 add an editable mask to the project. The tool uses the [TotalSegmentator MRI model](https://github.com/wasserth/TotalSegmentator#usage)
-in fast mode (3 mm) on the CPU. The first estimate downloads the model weights for local inference.
+in fast mode (3 mm). The first estimate downloads the model weights for local inference.
+
+On x64 Windows and Linux with a compatible NVIDIA driver, launch with CUDA support:
+
+```bash
+uv run --no-group cpu --group cuda easyqmr
+```
+
+In the TotalSegmentator **Compute** field, **Automatic** uses CUDA when available and otherwise
+uses the CPU. Brainchop's **Automatic** setting uses its bundled runtime and can use CUDA with
+the standard launch command.

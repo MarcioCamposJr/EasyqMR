@@ -51,16 +51,22 @@ class ModelSegmentationOptions(QWidget):
             self.model_combo.setToolTip("Both models produce 18 anatomical classes")
             form.addRow("Model", self.model_combo)
         self.backend_combo = QComboBox()
-        self.backend_combo.addItem("CPU · exact mode", "cpu")
         self.backend_combo.addItem("Automatic", "auto")
-        self.backend_combo.setToolTip("Choose exact CPU execution or automatic hardware selection")
         if total_segmentation:
-            self.backend_combo.setParent(self.setup)
-            self.backend_combo.hide()
+            self.backend_combo.addItem("CPU", "cpu")
+            self.backend_combo.addItem("NVIDIA GPU (CUDA)", "cuda")
+            self.backend_combo.setToolTip(
+                "Automatic uses NVIDIA CUDA when available. Start with "
+                "uv run --no-group cpu --group cuda easyqmr to enable CUDA."
+            )
             self.model_combo.hide()
-            form.addRow(QLabel("MRI · Fast model (3 mm) · CPU"))
+            self.backend_combo.setAccessibleName("TotalSegmentator compute device")
         else:
-            form.addRow("Compute", self.backend_combo)
+            self.backend_combo.addItem("CPU · exact mode", "cpu")
+            self.backend_combo.setToolTip(
+                "Automatic selects an available Brainchop backend, including NVIDIA CUDA."
+            )
+        form.addRow("Compute", self.backend_combo)
         setup.addLayout(form)
         self.confirm_t1 = QCheckBox("I confirm this is 3D T1 MRI")
         self.confirm_t1.setToolTip("For T1-weighted images. T2 and FLAIR are incompatible.")

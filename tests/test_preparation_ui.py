@@ -97,6 +97,7 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
     window.view.preparation_tabs.setCurrentWidget(panel)
     panel.effect_buttons["total_segmentation"].click()
     options = panel.total_options
+    assert options.backend_combo.currentData() == "auto"
     assert options.save_button.isVisible() and not options.save_button.isEnabled()
     assert_panel_fits(panel, qt_app)
 
@@ -105,7 +106,7 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
     def run(command, log, cancelled, *, env, workers):
         calls.append(command)
         assert workers and command[command.index("--task") + 1] == "total_mr"
-        assert command[command.index("--device") + 1] == "cpu"
+        assert command[command.index("--device") + 1] == "gpu"
         assert "--fast" in command and "--ml" in command
         config = Path(env["TOTALSEG_HOME_DIR"]) / "config.json"
         assert not json.loads(config.read_text(encoding="utf-8"))["send_usage_stats"]
@@ -122,6 +123,9 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
     monkeypatch.setattr(total_segmentation, "version", lambda _: "2.18.0")
     monkeypatch.setattr(total_segmentation, "_run_native", run)
     monkeypatch.setitem(
+        sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True))
+    )
+    monkeypatch.setitem(
         sys.modules,
         "totalsegmentator.map_to_binary",
         SimpleNamespace(class_map={"total_mr": {1: "spleen", 5: "liver"}}),
@@ -130,6 +134,7 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
     assert options.progress.isVisible() and options.cancel_button.isEnabled()
     wait_task(window)
     assert len(calls) == 1 and not options.progress.isVisible()
+    assert options.feedback.text().startswith("CUDA")
     project = window.workspace.project
     assert not list(project.items(ObjectKind.SEGMENTATION))
     assert not options.save_button.isEnabled()
@@ -145,7 +150,7 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
         assert node.name == name and node.payload.observation_index == 1
         assert node.payload.mask.sum() == 1 and node.payload.mask[voxel]
         method = json.loads(node.payload.method)
-        assert method["label_value"] == label and method["device"] == "cpu"
+        assert method["label_value"] == label and method["device"] == "cuda"
         assert not options.save_button.isEnabled() and window._mask_selected()
         window.hide_mask()
         assert not window._mask_selected()

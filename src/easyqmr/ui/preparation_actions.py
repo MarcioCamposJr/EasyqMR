@@ -182,15 +182,16 @@ class PreparationActions:
             return
         observation = max(0, window.view.echo_combo.currentIndex())
         project, dataset_id = window.workspace.project, window.workspace.dataset_id
+        backend = options.backend_combo.currentData()
         if options.total_segmentation:
             prepare = prepare_total_segmentation
-            settings = {}
+            settings = {"backend": backend}
             message = "Estimating MRI segmentation… Model weights download on first use."
         else:
             prepare = prepare_brain
             settings = {
                 "model": options.model_combo.currentData(),
-                "backend": options.backend_combo.currentData(),
+                "backend": backend,
                 "confirmed_t1": options.confirm_t1.isChecked(),
             }
             message = (
@@ -224,7 +225,8 @@ class PreparationActions:
                 options.label_combo.addItem(name, value)
         options.review_check.setChecked(False)
         if options.total_segmentation:
-            options.feedback.setText("Select a structure to review and save it as a segment.")
+            device = preview.provenance["device"].upper()
+            options.feedback.setText(f"{device} · Select a structure to review and save.")
             self.window.render()
             return
         status = "Estimate ready · review before applying" if options.extraction else "Preview"
