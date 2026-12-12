@@ -113,6 +113,7 @@ def test_sidebar_colors_surround_panels_on_both_sides(desktop_window, qt_app):
 
 
 def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt_app, monkeypatch):
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QFileDialog, QToolButton
 
     calls = []
@@ -142,9 +143,17 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
     ]
     buttons = desktop_window.view.import_panel.findChildren(QToolButton)
     assert [button.defaultAction() for button in buttons] == actions
+    assert [button.x() for button in buttons] == sorted({button.x() for button in buttons})
+    assert len({button.y() for button in buttons}) == 1
+    widths = [button.width() for button in buttons]
+    assert max(widths) - min(widths) <= 1
+    assert len({button.icon().cacheKey() for button in buttons}) == 3
     for button in buttons:
         assert button.isVisible()
         assert button.minimumHeight() >= 44
+        assert not button.icon().isNull()
+        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+        assert button.rect().width() >= button.fontMetrics().horizontalAdvance(button.text())
         button.click()
     assert calls == [
         "Open project",

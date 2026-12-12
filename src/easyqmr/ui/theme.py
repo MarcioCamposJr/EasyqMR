@@ -75,6 +75,16 @@ QPushButton#primary:hover { background: #417f76; }
 QPushButton:disabled, QToolButton:disabled {
     background: #282b30; color: #737b85; border-color: #34383e;
 }
+QToolButton#projectImport {
+    background: #2a3036; border: 1px solid #424b55; border-radius: 5px; padding: 4px 3px;
+}
+QToolButton#projectImport[opensProject="true"] { background: #303e4d; border-color: #576c82; }
+QToolButton#projectImport:hover { background: #394755; border-color: #90aac5; }
+QToolButton#projectImport:focus { border-color: #90aac5; }
+QToolButton#projectImport:pressed { background: #263341; }
+QToolButton#projectImport:disabled {
+    background: #282b30; color: #737b85; border-color: #34383e;
+}
 QWidget#preparationTools { background: #23262a; }
 QToolButton#imageTool { background: transparent; border: 1px solid transparent; padding: 4px; }
 QToolButton#imageTool:hover { background: #353d43; border-color: #53616c; }

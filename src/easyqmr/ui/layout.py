@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -260,18 +259,26 @@ class WorkspaceView(QWidget):
         self.source_label.setToolTip(text)
 
     def add_import_actions(self, project, dicom, nifti):
-        layout = QGridLayout(self.import_panel)
+        layout = QHBoxLayout(self.import_panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        layout.setColumnStretch(0, 1)
-        layout.setColumnStretch(1, 1)
-        for action, row, column, span in ((project, 0, 0, 2), (dicom, 1, 0, 1), (nifti, 1, 1, 1)):
+        for action, icon, tooltip in (
+            (project, "project", "Open a saved EasyqMR project"),
+            (dicom, "dicom", "Import a folder of DICOM images"),
+            (nifti, "nifti", "Import NIfTI files (.nii or .nii.gz)"),
+        ):
+            action.setIcon(tool_icon(icon))
+            action.setIconVisibleInMenu(False)
+            action.setToolTip(tooltip)
             button = QToolButton()
+            button.setObjectName("projectImport")
+            button.setProperty("opensProject", action is project)
             button.setDefaultAction(action)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            button.setMinimumHeight(44)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            layout.addWidget(button, row, column, 1, span)
+            button.setIconSize(QSize(20, 20))
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setMinimumHeight(54)
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            layout.addWidget(button, 1)
 
     def _build_model_panel(self, controller):
         self.parameter_panel = QScrollArea()
