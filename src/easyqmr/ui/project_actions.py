@@ -171,10 +171,6 @@ class ProjectActions:
                             combo = self.window.view.source_view.plane_combo
                             combo.setCurrentIndex(combo.findData(node.payload.plane_axis))
                         self.maximized = None
-                        target = self.window.view.segmentation_panel.plane_combo
-                        target.blockSignals(True)
-                        target.setCurrentIndex(target.findData(node.payload.plane_axis))
-                        target.blockSignals(False)
                     self.window.display_mask()
             elif node.kind == ObjectKind.FIT:
                 self.activate_run(node.id)
@@ -317,17 +313,17 @@ class ProjectActions:
         if self.state.acquisition is None or self.window.task is not None:
             return
         view = self.window.view
+        panel = view.segmentation_panel
         mask = threshold_mask(
             self.state.acquisition,
             max(0, view.echo_combo.currentIndex()),
-            view.segmentation_panel.threshold_lower.value(),
-            view.segmentation_panel.threshold_upper.value(),
+            panel.threshold_lower.value(),
+            panel.threshold_upper.value(),
         )
-        panel = view.segmentation_panel
-        axis = panel.plane_combo.currentData()
-        index = self.window.cursor_ijk[axis]
-        all_slices = panel.region_scope.currentIndex() == 1
-        if not all_slices:
+        axis = panel.region_scope.currentData()
+        index = None
+        if axis is not None:
+            index = self.window.cursor_ijk[axis]
             selection = [slice(None)] * 3
             selection[axis] = index
             selected = mask[tuple(selection)].copy()
@@ -344,10 +340,9 @@ class ProjectActions:
             mask,
             f"Threshold ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
             method=f"threshold observation {view.echo_combo.currentIndex()}, "
-            f"range [{view.segmentation_panel.threshold_lower.value()}, "
-            f"{view.segmentation_panel.threshold_upper.value()}]",
+            f"range [{panel.threshold_lower.value()}, {panel.threshold_upper.value()}]",
             plane_axis=axis,
-            slice_index=None if all_slices else index,
+            slice_index=index,
             observation_index=view.echo_combo.currentIndex(),
             focus_ijk=tuple(focus),
         )
@@ -357,6 +352,8 @@ class ProjectActions:
 
     def preview_rectangle(self, axis, bounds):
         if self.state.acquisition is None or self.window.task is not None:
+            return
+        if self.window.view.segmentation_panel.region_scope.currentData() not in (None, axis):
             return
         self.rectangle_draft = (axis, self.window.cursor_ijk[axis], bounds)
         self.window.render()
@@ -373,29 +370,38 @@ class ProjectActions:
             panel.feedback.setText("Preview hidden")
             return None
         acquisition = self.state.acquisition
-        all_slices = panel.region_scope.currentIndex() == 1
+        target_axis = panel.region_scope.currentData()
         if self.rectangle_draft is not None:
             drawing_axis, drawing_index, bounds = self.rectangle_draft
             panel.feedback.setText("Release to save · Esc to cancel")
             return rectangle_plane(
-                acquisition.shape, drawing_axis, drawing_index, bounds, all_slices, axis, index
+                acquisition.shape,
+                drawing_axis,
+                drawing_index,
+                bounds,
+                target_axis is None,
+                axis,
+                index,
             )
         if not panel.preview_active or panel.current_effect != "threshold":
-            panel.feedback.setText(
-                "Drag on an image to draw an ROI." if panel.current_effect == "rectangle" else ""
-            )
+            hint = ""
+            if panel.current_effect == "rectangle":
+                hint = "Drag on an image to draw an ROI."
+                if target_axis is not None:
+                    hint = f"Draw in plane {'IJK'[target_axis]}."
+            panel.feedback.setText(hint)
             return None
         lower, upper = panel.threshold_lower.value(), panel.threshold_upper.value()
         if lower > upper:
             panel.feedback.setText("Lower bound exceeds upper bound")
             return None
-        target_axis = panel.plane_combo.currentData()
-        target_index = self.window.cursor_ijk[target_axis]
         selection = [slice(None)] * 3
         selection[axis] = index
         plane = acquisition.observations[tuple(selection) + (observation,)]
         mask = np.isfinite(plane) & (plane >= lower) & (plane <= upper)
-        if not all_slices:
+        scope = "all slices"
+        if target_axis is not None:
+            target_index = self.window.cursor_ijk[target_axis]
             plane_axes = [value for value in range(3) if value != axis]
             if axis == target_axis:
                 if index != target_index:
@@ -405,16 +411,20 @@ class ProjectActions:
                 shape = [1, 1]
                 shape[plane_axes.index(target_axis)] = len(coordinates)
                 mask &= (coordinates == target_index).reshape(shape)
-        scope = "all slices" if all_slices else f"slice {target_index + 1}"
-        panel.feedback.setText(f"Preview · {'IJK'[target_axis]} · {scope} · unsaved")
+            scope = f"plane {'IJK'[target_axis]} · slice {target_index + 1}"
+        panel.feedback.setText(f"Preview · {scope} · unsaved")
         return mask
 
     def rectangle(self, x0, y0, x1, y1, *, axis=2):
         acquisition = self.state.acquisition
         if acquisition is None or self.window.task is not None:
             return
+        panel = self.window.view.segmentation_panel
+        target_axis = panel.region_scope.currentData()
+        if target_axis not in (None, axis):
+            return
         self.rectangle_draft = None
-        self.window.view.segmentation_panel.preview_active = False
+        panel.preview_active = False
         mask = np.zeros(acquisition.shape, dtype=bool)
         x0, x1 = sorted((x0, x1))
         y0, y1 = sorted((y0, y1))
@@ -424,7 +434,7 @@ class ProjectActions:
         slices = [slice(None)] * 3
         slices[remaining[0]] = slice(x0, x1 + 1)
         slices[remaining[1]] = slice(y0, y1 + 1)
-        all_slices = self.window.view.segmentation_panel.region_scope.currentIndex() == 1
+        all_slices = target_axis is None
         slices[axis] = slice(None) if all_slices else fixed
         mask[tuple(slices)] = True
         self.state.set_mask(

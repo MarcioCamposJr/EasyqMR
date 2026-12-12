@@ -36,7 +36,7 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     mask_id = window.workspace.mask_id
     project = window.workspace.project
     assert len(project.items(ObjectKind.SEGMENTATION)) == 1
-    assert np.count_nonzero(window.workspace.mask) == 6
+    assert np.count_nonzero(window.workspace.mask) == 6 * series.shape[2]
     prepared = window.view.output_browser
     selected_mask = prepared.currentItem()
     preview_size = window.view.output_browser.iconSize()
@@ -71,7 +71,7 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     wait_task(window)
     results = project.items(ObjectKind.RESULT)
     assert len(results) == 1
-    assert results[0].payload.rows[0]["valid_voxels"] == 6
+    assert results[0].payload.rows[0]["valid_voxels"] == 6 * series.shape[2]
     window.view.workspace_tabs.setCurrentIndex(0)
     assert window.workspace.run_id == run_id
     assert project.get(mask_id).payload.mask.any()
@@ -264,7 +264,7 @@ def test_anatomical_acquisition_can_be_prepared_without_a_fitting_protocol(deskt
     assert window.view.source_view._source is not None
     assert window.view.segmentation_panel.apply_button.isEnabled()
     window.project_actions.rectangle(0, 0, 1, 1)
-    assert np.count_nonzero(window.workspace.mask) == 4
+    assert np.count_nonzero(window.workspace.mask) == 4 * series.shape[2]
     window.view.workspace_tabs.setCurrentIndex(1)
     window.view.confirm_sequence.setChecked(True)
     assert not window.view.run_button.isEnabled()

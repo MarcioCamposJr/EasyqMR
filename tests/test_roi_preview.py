@@ -7,25 +7,28 @@ from easyqmr.application.project import ObjectKind
 from easyqmr.io.project import load_project, save_project
 
 
-@pytest.mark.parametrize("axis", [0, 1, 2])
-def test_threshold_preview_matches_saved_slice_and_does_not_publish_objects(
+@pytest.mark.parametrize("axis", [None, 0, 1, 2])
+def test_threshold_preview_matches_saved_scope_and_does_not_publish_objects(
     desktop_window, series, axis
 ):
     window = desktop_window
     window.set_series(series, "Input")
     panel = window.view.segmentation_panel
     panel.effect_buttons["threshold"].click()
-    panel.plane_combo.setCurrentIndex(panel.plane_combo.findData(axis))
+    assert panel.region_scope.currentText() == "All slices"
+    if axis is not None:
+        panel.region_scope.setCurrentIndex(panel.region_scope.findData(axis))
     panel.threshold_lower.setValue(400)
     panel.threshold_upper.setValue(1200)
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []
-    index = window.cursor_ijk[axis]
+    index = None if axis is None else window.cursor_ijk[axis]
     previews = [
         window.project_actions.preview_for_plane(a, window.cursor_ijk[a], 0) for a in range(3)
     ]
     expected = np.zeros(series.shape, dtype=bool)
     selection = [slice(None)] * 3
-    selection[axis] = index
+    if axis is not None:
+        selection[axis] = index
     signal = series.data[tuple(selection) + (0,)]
     expected[tuple(selection)] = (signal >= 400) & (signal <= 1200)
     for a, preview in enumerate(previews):
@@ -69,22 +72,36 @@ def test_dynamic_preview_can_be_hidden_cancelled_or_changed_without_modifying_sa
     assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
 
 
-def test_rectangle_drag_previews_then_saves_only_on_release(desktop_window, series):
+@pytest.mark.parametrize("all_slices", [False, True])
+def test_rectangle_drag_previews_then_saves_only_on_release(desktop_window, series, all_slices):
     window = desktop_window
     window.set_series(series, "Input")
     panel = window.view.segmentation_panel
     panel.effect_buttons["rectangle"].click()
+    if not all_slices:
+        panel.region_scope.setCurrentIndex(panel.region_scope.findData(1))
+        window.view.source_view.rectangle_preview.emit(0, 0, 2, 1)
+        assert window.project_actions.rectangle_draft is None
+        window.view.source_view.rectangle_selected.emit(0, 0, 2, 1)
+        assert window.workspace.mask is None
     viewer = window.view.plane_j_view
     viewer.rectangle_preview.emit(0, 0, 2, 1)
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []
     assert viewer._preview_actor is not None
-    preview = window.project_actions.preview_for_plane(1, window.cursor_ijk[1], 0).copy()
+    previews = [
+        window.project_actions.preview_for_plane(axis, window.cursor_ijk[axis], 0).copy()
+        for axis in range(3)
+    ]
     viewer.rectangle_selected.emit(0, 0, 2, 1)
     viewer.rectangle_finished.emit()
     node = window.workspace.project.get(window.workspace.mask_id)
     assert node.payload.plane_axis == 1
-    assert node.payload.slice_index == window.cursor_ijk[1]
-    np.testing.assert_array_equal(np.take(node.payload.mask, window.cursor_ijk[1], axis=1), preview)
+    assert node.payload.slice_index == (None if all_slices else window.cursor_ijk[1])
+    assert node.payload.mask.sum() == 6 * (series.shape[1] if all_slices else 1)
+    for axis, preview in enumerate(previews):
+        np.testing.assert_array_equal(
+            np.take(node.payload.mask, window.cursor_ijk[axis], axis=axis), preview
+        )
     assert viewer._preview_actor is None
     assert "slice" in window.view.output_browser.currentItem().text(0)
 
@@ -100,9 +117,12 @@ def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
     original_id = window.workspace.dataset_id
     window._set_cursor((0, 0, 0))
     window.view.echo_combo.setCurrentIndex(3)
+    scope = window.view.segmentation_panel.region_scope
+    scope.setCurrentIndex(scope.findData(1))
     window.project_actions.rectangle(0, 0, 1, 1, axis=1)
     region_id = window.workspace.mask_id
     project = load_project(save_project(window.workspace.project, tmp_path / "slice.easyqmr"))
+    scope.setCurrentIndex(0)
     window.project_actions.adopt(project)
     window.set_series(series, "Other dataset")
     browser = window.view.output_browser
@@ -124,6 +144,7 @@ def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
     } == {0, 1, 2}
     assert window.workspace.mask[:, 0, :].any()
     assert not window.workspace.mask[:, 1:, :].any()
+    assert scope.currentText() == "All slices"
 
 
 def test_escape_cancels_an_in_progress_rectangle_before_release(desktop_window, series):
@@ -238,7 +259,7 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
         ),
     )
     expected = np.zeros(series.shape, dtype=bool)
-    expected[1:3, :2, z] = True
+    expected[1:3, :2, :] = True
     np.testing.assert_array_equal(window.workspace.mask, expected)
     assert viewer._preview_actor is None
     assert viewer._mask_fill is not None

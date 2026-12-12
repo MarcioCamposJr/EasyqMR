@@ -234,6 +234,7 @@ def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_windo
     view.preparation_tabs.setCurrentWidget(segmentation)
     segmentation.effect_buttons["rectangle"].click()
     assert segmentation.current_effect == "rectangle"
+    segmentation.region_scope.setCurrentIndex(segmentation.region_scope.findData(2))
     assert window.view.source_view.mode == "rectangle"
     assert not window.view.tool_buttons["cursor"].isChecked()
     window.view.source_view.rectangle_selected.emit(1, 1, 1, 1)
@@ -285,7 +286,7 @@ def test_threshold_options_create_a_new_segment_and_report_invalid_range(
     window.set_series(series, "Source")
     panel = window.view.segmentation_panel
     panel.effect_buttons["threshold"].click()
-    panel.region_scope.setCurrentIndex(1)
+    assert panel.region_scope.currentText() == "All slices"
     panel.threshold_lower.setValue(400)
     panel.threshold_upper.setValue(900)
     panel.apply_button.click()

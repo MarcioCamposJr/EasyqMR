@@ -81,19 +81,20 @@ class SegmentationPanel(QWidget):
         self.threshold_upper = self._number(1000)
         bounds.addRow("Lower", self.threshold_lower)
         bounds.addRow("Upper", self.threshold_upper)
-        self.plane_combo = QComboBox()
-        for text, axis in [("Plane K", 2), ("Plane J", 1), ("Plane I", 0)]:
-            self.plane_combo.addItem(text, axis)
-        bounds.addRow("Plane", self.plane_combo)
         options.addWidget(self.threshold_options)
         self.brain_options = BrainOptions(controller)
         options.addWidget(self.brain_options)
         self.region_scope = QComboBox()
-        self.region_scope.addItems(["Current slice", "All slices"])
+        self.region_scope.addItem("All slices")
+        for axis in (2, 1, 0):
+            self.region_scope.addItem(f"Current slice · Plane {'IJK'[axis]}", axis)
+        self.region_scope.setToolTip(
+            "Apply across the volume or only to the current slice of the selected plane"
+        )
         self.scope_options = QWidget()
         scope_layout = QFormLayout(self.scope_options)
         scope_layout.setContentsMargins(0, 0, 0, 0)
-        scope_layout.addRow("Slice extent", self.region_scope)
+        scope_layout.addRow("Apply to", self.region_scope)
         options.addWidget(self.scope_options)
         self.effect_controls = QWidget()
         controls = QVBoxLayout(self.effect_controls)
@@ -123,7 +124,6 @@ class SegmentationPanel(QWidget):
         self.select_effect("threshold", activate=False)
         for widget in (self.threshold_lower, self.threshold_upper):
             widget.valueChanged.connect(self.parameters_changed)
-        self.plane_combo.currentIndexChanged.connect(self.parameters_changed)
         self.region_scope.currentIndexChanged.connect(self.parameters_changed)
         self.preview_toggle.toggled.connect(self.parameters_changed)
 
@@ -144,8 +144,8 @@ class SegmentationPanel(QWidget):
         descriptions = {
             "threshold": "Use the displayed image to define a threshold ROI. "
             "The saved ROI applies to all images in this set.",
-            "rectangle": "Draw a shared ROI on any image in the set. "
-            "Slice extent controls spatial slices; the ROI applies to all images.",
+            "rectangle": "Draw in the selected plane, or in any plane for All slices. "
+            "The saved ROI applies to all images in this set.",
             "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
             "then review and refine the saved segments.",
         }
