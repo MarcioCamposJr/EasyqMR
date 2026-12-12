@@ -51,6 +51,7 @@ class PreparationActions:
                 self.clear_preview(redraw=False)
         panel.setEnabled(enabled)
         has_alignment = self.owner is panel and self.preview is not None
+        panel.alignment_setup.setVisible(not has_alignment)
         panel.comparison_controls.setVisible(has_alignment)
         panel.preview_button.setEnabled(enabled and bool(panel.moving_ids()))
         panel.save_button.setEnabled(enabled and has_alignment and panel.review_check.isChecked())
@@ -131,11 +132,10 @@ class PreparationActions:
             np.isfinite(image.observations[..., 0]).mean() * 100 for _, image in preview.images
         ]
         panel.feedback.setText(
-            f"Preview only · {len(preview.images)} image(s) · "
-            f"reference-grid coverage {min(coverage):.1f}–{max(coverage):.1f}%. "
-            "Review all three planes and every image before saving. "
-            "Missing coverage remains NaN in the output."
+            f"Coverage {min(coverage):.1f}–{max(coverage):.1f}% · review every image."
         )
+        panel.feedback.setToolTip("Missing coverage remains NaN in the output")
+        window.statusBar().showMessage("Review every image in all three planes before saving.")
         window.render()
 
     def save_alignment(self):
@@ -159,7 +159,7 @@ class PreparationActions:
         self.clear_preview()
         self.window.project_actions._datasets_ready(nodes)
         self.window.view.output_browser.select_object(nodes[-1].id)
-        panel.feedback.setText("Prepared outputs saved. Original images are preserved.")
+        self.window.statusBar().showMessage("Prepared outputs saved. Original images preserved.")
 
     def preview_brain(self, options):
         window = self.window

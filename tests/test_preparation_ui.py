@@ -60,8 +60,7 @@ def test_preparation_tabs_have_matching_search_and_scroll_free_options(
         assert all(button.isHidden() for button in buttons.values())
         panel.tool_search.clear()
         assert all(button.isVisible() for button in buttons.values())
-        if panel is segmentation:
-            assert_panel_fits(panel, qt_app)
+        assert_panel_fits(panel, qt_app)
     assert divider_positions[0] == divider_positions[1]
     assert (processing.pages.currentWidget(), segmentation.current_effect) == default_pages
     segmentation.effect_buttons["rectangle"].click()
@@ -69,13 +68,23 @@ def test_preparation_tabs_have_matching_search_and_scroll_free_options(
     segmentation.effect_buttons["brain"].click()
     assert_panel_fits(segmentation, qt_app)
     tabs.setCurrentWidget(processing)
+    processing.tool_buttons["brain"].click()
+    assert_panel_fits(processing, qt_app)
     assert window.size() == window.minimumSize()
 
 
-def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(desktop_window, series):
+def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(
+    desktop_window, series, qt_app
+):
     window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
     reference, moving = alignment_inputs(window, series)
     panel = window.view.processing_panel
+    panel.moving_button.click()
+    assert panel.moving_list.window().isVisible()
+    assert panel.moving_list.window() is not window
+    panel.moving_list.window().close()
     project = window.workspace.project
     original = project.get(moving).payload.data.copy()
     panel.preview_button.click()
@@ -84,6 +93,9 @@ def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(deskto
     assert len(project.objects) == 2
     assert not panel.save_button.isEnabled()
     assert window.preparation_actions.preview is not None
+    assert panel.comparison_controls.isVisible()
+    assert panel.alignment_setup.isHidden()
+    assert_panel_fits(panel, qt_app)
     for mode in ("Blend", "Checkerboard", "Reference", "Prepared image"):
         panel.mode_combo.setCurrentText(mode)
         for axis in range(3):
@@ -120,9 +132,13 @@ def test_changing_registration_parameters_discards_a_reviewed_preview(desktop_wi
     assert len(window.workspace.project.objects) == 2
 
 
-def test_brain_extraction_preview_scroll_save_and_manual_refinement(desktop_window, monkeypatch):
+def test_brain_extraction_preview_scroll_save_and_manual_refinement(
+    desktop_window, monkeypatch, qt_app
+):
     fake_engine(monkeypatch)
     window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
     acquisition = Acquisition(np.arange(125).reshape(5, 5, 5), np.eye(4))
     window.set_acquisition(acquisition, "T2")
     panel = window.view.processing_panel
@@ -132,6 +148,7 @@ def test_brain_extraction_preview_scroll_save_and_manual_refinement(desktop_wind
     wait_task(window)
     preview = window.preparation_actions.preview
     assert preview is not None and len(window.workspace.project.objects) == 1
+    assert_panel_fits(panel, qt_app)
     window.step_plane(2, -1)
     assert window.preparation_actions.preview is preview
     assert window.view.source_view._preview_fill is not None

@@ -5,15 +5,15 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QSlider,
     QSpinBox,
     QStackedWidget,
@@ -33,7 +33,7 @@ class ProcessingPanel(QWidget):
         self._datasets = []
         self._signature = None
         self.tools = QButtonGroup(self)
-        self.tool_search, self.tool_buttons, outer = preparation_layout(
+        self.tool_search, self.tool_buttons, layout = preparation_layout(
             self,
             self.tools,
             (("alignment", "Alignment"), ("brain", "Brain extraction")),
@@ -41,43 +41,46 @@ class ProcessingPanel(QWidget):
         )
         self.tool_buttons["alignment"].setToolTip("Register or resample images to a reference grid")
         self.tool_buttons["brain"].setToolTip("Create an editable Brainchop MindGrab mask")
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
-        layout = QHBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
         self.pages = QStackedWidget()
         self.alignment_page = QWidget()
         page = QVBoxLayout(self.alignment_page)
         page.setContentsMargins(0, 0, 0, 0)
-        columns = QHBoxLayout()
+        title = QLabel("Alignment")
+        title.setObjectName("effectTitle")
+        page.addWidget(title)
+
+        self.alignment_setup = QWidget()
+        setup = QVBoxLayout(self.alignment_setup)
+        setup.setContentsMargins(0, 0, 0, 0)
         inputs = QFormLayout()
         self.reference_combo = QComboBox()
-        self.reference_combo.setMinimumContentsLength(14)
+        self.reference_combo.setMinimumContentsLength(10)
         self.reference_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        inputs.addRow("Reference image", self.reference_combo)
+        inputs.addRow("Reference", self.reference_combo)
+        self.moving_button = QPushButton("Choose images…")
+        inputs.addRow("Moving", self.moving_button)
+        moving_dialog, moving_layout = self._dialog("Moving images")
+        self.moving_button.clicked.connect(moving_dialog.open)
         self.moving_list = QListWidget()
-        self.moving_list.setMaximumHeight(92)
-        self.moving_list.setMinimumWidth(160)
-        inputs.addRow("Moving images", self.moving_list)
+        self.moving_list.setMinimumWidth(260)
+        moving_layout.addWidget(self.moving_list)
         self.selection_button = QPushButton("Use selected images")
         self.selection_button.clicked.connect(self.use_selection)
-        inputs.addRow("", self.selection_button)
-        columns.addLayout(inputs, 1)
-        settings = QFormLayout()
+        moving_layout.addWidget(self.selection_button)
         self.method_combo = QComboBox()
         self.method_combo.addItem("Rigid registration", "rigid")
         self.method_combo.addItem("Resample only", "resample")
         self.method_combo.setToolTip(
             "Rigid registration estimates alignment from anatomy and then resamples. "
-            "Resample only uses the existing header coordinates without estimating alignment."
+            "Resample only uses the existing header coordinates without estimating alignment. "
+            "Each transform applies to all observations of the moving image."
         )
-        settings.addRow("Operation", self.method_combo)
+        inputs.addRow("Operation", self.method_combo)
+        setup.addLayout(inputs)
+        settings_dialog, settings_layout = self._dialog("Alignment settings")
+        settings = QFormLayout()
         self.interpolation_combo = QComboBox()
         self.interpolation_combo.addItem("Linear", "linear")
         self.interpolation_combo.addItem("Nearest neighbor", "nearest")
@@ -100,59 +103,67 @@ class ProcessingPanel(QWidget):
         self.iterations_spin.setRange(1, 1000)
         self.iterations_spin.setValue(150)
         settings.addRow("Iterations / level", self.iterations_spin)
-        columns.addLayout(settings, 1)
-        page.addLayout(columns)
-        output = QHBoxLayout()
-        output.addWidget(QLabel("Output name"))
-        self.name_edit = QLineEdit("Aligned images")
-        output.addWidget(self.name_edit)
-        self.create_set = QCheckBox("Create image set with reference")
-        self.create_set.setToolTip("The reference and prepared images will share ROIs")
-        output.addWidget(self.create_set)
-        page.addLayout(output)
-        self.alignment_footer = QWidget()
-        footer = QVBoxLayout(self.alignment_footer)
-        footer.setContentsMargins(14, 0, 14, 8)
-        self.comparison_controls = QWidget()
-        review = QHBoxLayout(self.comparison_controls)
-        review.setContentsMargins(0, 0, 0, 0)
+        settings_layout.addLayout(settings)
+        settings_button = QPushButton("Settings…")
+        settings_button.clicked.connect(settings_dialog.open)
         self.preview_button = QPushButton("Preview")
+        self.preview_button.setObjectName("primary")
         self.preview_button.clicked.connect(
             lambda: controller.preparation_actions.preview_alignment()
         )
+        setup_buttons = QHBoxLayout()
+        setup_buttons.addWidget(settings_button)
+        setup_buttons.addWidget(self.preview_button)
+        setup_buttons.addStretch()
+        setup.addLayout(setup_buttons)
+        page.addWidget(self.alignment_setup)
+
+        self.comparison_controls = QWidget()
+        review = QVBoxLayout(self.comparison_controls)
+        review.setContentsMargins(0, 0, 0, 0)
+        review.setSpacing(4)
+        comparison = QFormLayout()
+        comparison.setVerticalSpacing(4)
         self.preview_combo = QComboBox()
-        self.preview_combo.setMinimumWidth(145)
-        review.addWidget(self.preview_combo, 1)
+        self.preview_combo.setMinimumContentsLength(10)
+        self.preview_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        comparison.addRow("Image", self.preview_combo)
         self.mode_combo = QComboBox()
         self.mode_combo.addItems(["Blend", "Checkerboard", "Reference", "Prepared image"])
-        review.addWidget(self.mode_combo)
+        comparison.addRow("View", self.mode_combo)
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(50)
-        self.opacity_slider.setMaximumWidth(110)
+        self.opacity_slider.setMaximumWidth(140)
         self.opacity_slider.setToolTip("Prepared image opacity")
-        review.addWidget(self.opacity_slider)
-        self.discard_button = QPushButton("Discard preview")
-        self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
-        footer.addWidget(self.comparison_controls)
+        comparison.addRow("Opacity", self.opacity_slider)
+        self.name_edit = QLineEdit("Aligned images")
+        comparison.addRow("Output", self.name_edit)
+        review.addLayout(comparison)
+        self.create_set = QCheckBox("Create image set")
+        self.create_set.setToolTip("The reference and prepared images will share ROIs")
+        review.addWidget(self.create_set)
+        self.review_check = QCheckBox("Reviewed all planes")
+        self.review_check.setToolTip("Review all three planes for every image before saving")
+        review.addWidget(self.review_check)
         save_row = QHBoxLayout()
-        save_row.addWidget(self.preview_button)
-        self.review_check = QCheckBox("I reviewed the alignment")
-        save_row.addWidget(self.review_check)
-        save_row.addStretch()
         self.save_button = QPushButton("Save outputs")
+        self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(lambda: controller.preparation_actions.save_alignment())
         save_row.addWidget(self.save_button)
+        self.discard_button = QPushButton("Discard")
+        self.discard_button.clicked.connect(lambda: controller.preparation_actions.clear_preview())
         save_row.addWidget(self.discard_button)
-        footer.addLayout(save_row)
-        outer.addWidget(self.alignment_footer)
-        self.feedback = QLabel(
-            "Select a reference and moving images. Each transform applies to all observations in "
-            "its image; registration does not estimate motion between observations."
-        )
+        save_row.addStretch()
+        review.addLayout(save_row)
+        self.feedback = QLabel()
         self.feedback.setWordWrap(True)
         self.feedback.setObjectName("muted")
-        page.addWidget(self.feedback)
+        review.addWidget(self.feedback)
+        page.addWidget(self.comparison_controls)
+        self.comparison_controls.hide()
         page.addStretch()
         self.pages.addWidget(self.alignment_page)
         self.brain_options = BrainOptions(controller, extraction=True)
@@ -170,12 +181,22 @@ class ProcessingPanel(QWidget):
         self.opacity_slider.valueChanged.connect(lambda: controller.render())
         self.review_check.toggled.connect(lambda: controller._update_controls())
 
+    def _dialog(self, title):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        content = QVBoxLayout()
+        layout.addLayout(content)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return dialog, content
+
     def select_tool(self, tool):
         self.controller.cancel_segmentation_preview()
         self.pages.setCurrentWidget(
             self.alignment_page if tool == "alignment" else self.brain_options
         )
-        self.alignment_footer.setVisible(tool == "alignment")
         self.tool_buttons[tool].setChecked(True)
         self.controller._update_controls()
 
@@ -218,6 +239,7 @@ class ProcessingPanel(QWidget):
                         self.reference_observation.setMaximum(node.payload.observation_count)
                     continue
                 item = QListWidgetItem(node.name)
+                item.setToolTip(node.name)
                 item.setData(Qt.ItemDataRole.UserRole, node.id)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(
@@ -227,6 +249,8 @@ class ProcessingPanel(QWidget):
         counts = [node.payload.observation_count for node in self._datasets if node.id in checked]
         with QSignalBlocker(self.moving_observation):
             self.moving_observation.setMaximum(min(counts) if counts else 1)
+        self.reference_combo.setToolTip(self.reference_combo.currentText())
+        self._update_moving_button()
         show_observations = any(node.payload.observation_count > 1 for node in self._datasets)
         self.observations_widget.setVisible(show_observations)
         self.observations_label.setVisible(show_observations)
@@ -245,7 +269,12 @@ class ProcessingPanel(QWidget):
             ]
             with QSignalBlocker(self.moving_observation):
                 self.moving_observation.setMaximum(min(counts) if counts else 1)
+            self._update_moving_button()
             self.controller._update_controls()
+
+    def _update_moving_button(self):
+        count = len(self.moving_ids())
+        self.moving_button.setText(f"{count} selected…" if count else "Choose images…")
 
     def use_selection(self):
         self.select_inputs(self.controller.project_actions.selected_dataset_ids())
