@@ -168,8 +168,11 @@ class WorkspaceView(QWidget):
         layout.addWidget(self.orientation_label)
         self._build_acquisition_dock(controller)
         self._build_inspection_dock(controller)
+        prepared_dock, self.prepared_browser = self._object_dock(
+            "Prepared images and masks", "preparedDock", "prepared"
+        )
         sidebars = (
-            self._object_dock("Prepared images and masks", "preparedDock", "prepared"),
+            (prepared_dock, self.prepared_browser),
             self._object_dock("Parametric maps", "mapsDock", "maps"),
             self._object_dock("Analysis results", "resultsDock", "results"),
         )
@@ -498,6 +501,8 @@ class WorkspaceView(QWidget):
         browser.itemClicked.connect(lambda *_: self.controller.project_actions.selected(browser))
         layout.addWidget(browser, 1)
         browser.add_pager(layout)
+        if role == "prepared":
+            browser.itemSelectionChanged.connect(self.controller.render)
         dock.setWidget(content)
         return dock, browser
 

@@ -161,6 +161,7 @@ class SegmentationPanel(QWidget):
     def select_effect(self, name, *, activate=True):
         if activate and hasattr(self.controller, "preparation_actions"):
             self.controller.preparation_actions.clear_preview()
+            self.controller.hide_mask()
         self.current_effect = name
         self.effect_buttons[name].setChecked(True)
         descriptions = {
@@ -192,6 +193,7 @@ class SegmentationPanel(QWidget):
         self.preview_active = True
         if hasattr(self.controller, "project_actions"):
             self.controller.project_actions.rectangle_draft = None
+            self.controller.hide_mask()
             self.controller.render()
 
     def clear_rectangle(self):

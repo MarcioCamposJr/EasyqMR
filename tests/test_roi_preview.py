@@ -120,24 +120,87 @@ def test_dynamic_preview_can_be_hidden_cancelled_or_changed_without_modifying_sa
     window.project_actions.rectangle(0, 0, 1, 1)
     node = window.workspace.project.get(window.workspace.mask_id)
     original = node.payload.mask.copy()
+    viewer = window.view.source_view
+    assert viewer._mask_actor is not None
     panel = window.view.segmentation_panel
     panel.effect_buttons["threshold"].click()
     panel.threshold_lower.setValue(100)
     panel.threshold_upper.setValue(1100)
     before = window.project_actions.preview_for_plane(2, window.cursor_ijk[2], 0).copy()
+    assert viewer._mask_actor is None and viewer._preview_actor is not None
     panel.threshold_lower.setValue(1100)
     after = window.project_actions.preview_for_plane(2, window.cursor_ijk[2], 0)
     assert before.any() and not after.any()
+    assert viewer._mask_actor is None and viewer._preview_actor is None
     panel.threshold_lower.setValue(100)
     panel.preview_toggle.setChecked(False)
-    assert window.view.source_view._preview_actor is None
+    assert viewer._preview_actor is None and viewer._mask_actor is None
     panel.preview_toggle.setChecked(True)
-    assert window.view.source_view._preview_actor is not None
+    assert viewer._preview_actor is not None and viewer._mask_actor is None
     panel.cancel_button.click()
-    assert window.view.source_view._preview_actor is None
+    assert viewer._preview_actor is None and viewer._mask_actor is None
     assert window.workspace.project.get(node.id).revision == 1
     np.testing.assert_array_equal(window.workspace.mask, original)
     assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
+
+
+def test_saved_mask_visibility_follows_the_mask_list(desktop_window, series, qt_app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = desktop_window
+    window.show()
+    window.set_series(series, "Input", mask=np.ones(series.shape, dtype=bool))
+    project = window.workspace.project
+    original = project.get(window.workspace.mask_id)
+    window.project_actions.dirty = False
+    view = window.view
+    panel = view.segmentation_panel
+    browser = view.prepared_browser
+    viewer = view.source_view
+    left = Qt.MouseButton.LeftButton
+    qt_app.processEvents()
+    QTest.mouseClick(view.orientation_label, left, pos=view.orientation_label.rect().center())
+    assert browser.selectedItems() == []
+    assert viewer._mask_actor is None
+    assert window.workspace.mask_id == original.id
+    assert project.get(original.id) is original
+    assert not window.project_actions.dirty
+
+    original_item = browser.topLevelItem(0).child(0)
+    original_row = browser.visualItemRect(original_item).center()
+    QTest.mouseClick(browser.viewport(), left, pos=original_row)
+    assert browser.selectedItems() == [original_item]
+    assert viewer._mask_actor is not None
+    empty_space = QPoint(12, browser.viewport().height() - 2)
+    assert browser.itemAt(empty_space) is None
+    QTest.mouseClick(browser.viewport(), left, pos=empty_space)
+    assert browser.selectedItems() == [] and viewer._mask_actor is None
+    view.workspace_tabs.setCurrentIndex(1)
+    assert window.workspace.mask_id == original.id
+    view.workspace_tabs.setCurrentIndex(0)
+    assert browser.selectedItems() == [] and viewer._mask_actor is None
+
+    view.preparation_tabs.setCurrentWidget(panel)
+    QTest.mouseClick(browser.viewport(), left, pos=original_row)
+    panel.effect_buttons["threshold"].click()
+    assert browser.selectedItems() == [] and viewer._mask_actor is None
+    panel.threshold_lower.setValue(100)
+    panel.threshold_upper.setValue(1100)
+    panel.cancel_button.click()
+    assert viewer._mask_actor is None and viewer._preview_actor is None
+
+    panel.apply_button.click()
+    assert project.get(original.id) is original
+    assert len(project.items(ObjectKind.SEGMENTATION)) == 2
+    assert window.workspace.mask_id != original.id
+    assert viewer._mask_actor is not None and viewer._preview_actor is None
+    assert browser.object_ids() == [window.workspace.mask_id]
+
+    browser.setCurrentItem(browser.topLevelItem(0).child(0))
+    assert window.workspace.mask_id == original.id
+    assert browser.object_ids() == [original.id]
+    assert viewer._mask_actor is not None and viewer._preview_actor is None
 
 
 @pytest.mark.parametrize("all_slices", [False, True])

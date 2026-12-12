@@ -170,6 +170,7 @@ class PreparationActions:
         observation = max(0, window.view.echo_combo.currentIndex())
         project, dataset_id = window.workspace.project, window.workspace.dataset_id
         window.cancel_segmentation_preview()
+        window.hide_mask()
         window._start_task(
             lambda progress, cancelled: prepare_brain(
                 project,
@@ -217,8 +218,7 @@ class PreparationActions:
             return
         self.clear_preview()
         self.window.workspace.activate_mask(nodes[0].id)
-        self.window.display_mask()
-        self.window.project_actions.refresh(changed=True)
+        self.window.display_mask(created=True)
         self.window.statusBar().showMessage(
             f"Saved {len(nodes)} editable segment(s). Original intensities preserved."
         )

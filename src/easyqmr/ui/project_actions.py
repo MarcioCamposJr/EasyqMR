@@ -53,8 +53,6 @@ class ProjectActions:
         view.output_browser.populate(self.state.project)
         if self.state.stage != "preparation":
             view.reference_browser.populate(self.state.project)
-        if changed and self.state.stage == "preparation" and self.state.mask_id:
-            view.output_browser.select_object(self.state.mask_id)
         self.window._update_controls()
 
     def show_history(self):
@@ -91,12 +89,6 @@ class ProjectActions:
         )
         view.analysis_tools.setVisible(stage == "analysis")
         self.refresh()
-        if (
-            stage == "quantification"
-            and self.state.mask_id is not None
-            and not view.input_browser.object_ids()
-        ):
-            view.input_browser.select_object(self.state.mask_id)
         self.window.render()
 
     def apply_layout(self, index):
@@ -347,8 +339,7 @@ class ProjectActions:
             focus_ijk=tuple(focus),
         )
         panel.preview_active = False
-        self.window.display_mask()
-        self.refresh(changed=True)
+        self.window.display_mask(created=True)
 
     def preview_rectangle(self, axis, bounds):
         if self.state.acquisition is None or self.window.task is not None:
@@ -451,8 +442,7 @@ class ProjectActions:
             ),
         )
         self.window.view.tool_buttons["cursor"].click()
-        self.window.display_mask()
-        self.refresh(changed=True)
+        self.window.display_mask(created=True)
 
     def edit_mask(self, operation):
         if not self.state.mask_id or self.window.task is not None:

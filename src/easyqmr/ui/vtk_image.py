@@ -264,7 +264,7 @@ class ImageViewer(QFrame):
             camera = self.renderer.GetActiveCamera()
             camera.SetPosition(np.array(camera.GetPosition()) + delta)
             camera.SetFocalPoint(np.array(camera.GetFocalPoint()) + delta)
-        self._draw_mask(mask, mask_color)
+        self._draw_mask(mask if preview is None else None, mask_color)
         self._draw_preview(preview)
         self._draw_crosshair(selected)
         self._update_scale_label()

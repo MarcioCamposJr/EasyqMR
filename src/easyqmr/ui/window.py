@@ -5,12 +5,14 @@ from pathlib import Path
 
 import nibabel as nib
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QMainWindow,
     QMessageBox,
+    QWidget,
 )
 
 from easyqmr import __version__
@@ -54,7 +56,21 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self.project_actions.switch_stage(0)
         self._update_controls()
+        QApplication.instance().installEventFilter(self)
         self.statusBar().showMessage("Ready · import an image dataset from File.")
+
+    def eventFilter(self, watched, event):
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.workspace.stage == "preparation"
+            and isinstance(watched, QWidget)
+            and watched.window() is self
+        ):
+            browser = self.view.prepared_browser
+            if watched is not browser.viewport() or not browser.itemAt(event.position().toPoint()):
+                self.hide_mask()
+        return super().eventFilter(watched, event)
 
     def _build_menu(self):
         menu = self.menuBar().addMenu("File")
@@ -372,7 +388,10 @@ class MainWindow(QMainWindow):
     def set_series(self, series, source_label, mask=None):
         self.workspace.replace(series, source_label, mask)
         self.display_dataset()
-        self.project_actions.refresh(changed=True)
+        if mask is not None:
+            self.display_mask(created=True)
+        else:
+            self.project_actions.refresh(changed=True)
 
     def set_acquisition(self, acquisition, label):
         node = self.workspace.project.add_dataset(acquisition, label)
@@ -452,10 +471,36 @@ class MainWindow(QMainWindow):
             f"shared across {self.workspace.acquisition.observation_count} image(s)"
         )
 
-    def display_mask(self):
+    def display_mask(self, *, created=False):
+        if created and self.workspace.stage == "preparation":
+            browser = self.view.prepared_browser
+            browser.populate(self.workspace.project)
+            browser.select_object(self.workspace.mask_id)
         self.view.mask_label.setText(self.mask_description())
         self.invalidate()
-        self.project_actions.refresh()
+        self.project_actions.refresh(changed=created)
+
+    def _mask_selected(self):
+        item = self.view.prepared_browser.currentItem()
+        return (
+            self.workspace.mask_id is not None
+            and item is not None
+            and item.isSelected()
+            and item.data(0, Qt.ItemDataRole.UserRole) == self.workspace.mask_id
+        )
+
+    def hide_mask(self):
+        if (
+            self.workspace.stage != "preparation"
+            or self.task is not None
+            or not self._mask_selected()
+        ):
+            return
+        browser = self.view.prepared_browser
+        with QSignalBlocker(browser):
+            browser.clearSelection()
+            browser.setCurrentItem(None)
+        self.render()
 
     def open_mask(self):
         if self.task is not None or self.workspace.acquisition is None:
@@ -476,8 +521,7 @@ class MainWindow(QMainWindow):
 
     def _set_mask(self, mask):
         self.workspace.set_mask(mask)
-        self.display_mask()
-        self.project_actions.refresh(changed=True)
+        self.display_mask(created=True)
         self.statusBar().showMessage(
             "Segmentation imported. It can be reused in Quantification and Quantitative Analysis."
         )
@@ -670,12 +714,13 @@ class MainWindow(QMainWindow):
             (self.workspace.mask_id, self.workspace.mask_revision)
         )
         mask_color = QColor(mask_node.payload.color if mask_node else "#5ec7b8").getRgbF()[:3]
+        show_mask = self.workspace.stage != "preparation" or self._mask_selected()
         for viewer in (self.view.source_view, self.view.plane_i_view, self.view.plane_j_view):
             axis = viewer.plane_axis
             position = self.cursor_ijk[axis]
             plane, transform = acquisition_plane(volume, acquisition.affine, axis, position)
             mask = None
-            if self.workspace.mask is not None:
+            if show_mask and self.workspace.mask is not None:
                 mask, _ = acquisition_plane(self.workspace.mask, acquisition.affine, axis, position)
             remaining = [value for value in range(3) if value != axis]
             crosshair = tuple(self.cursor_ijk[value] for value in remaining)
@@ -779,5 +824,6 @@ class MainWindow(QMainWindow):
             if not self.project_actions.confirm_discard():
                 event.ignore()
                 return
+            QApplication.instance().removeEventFilter(self)
             self.view.shutdown()
             event.accept()
