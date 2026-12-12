@@ -14,6 +14,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     qt_app.processEvents()
     view = window.view
     assert view.inspection_dock.windowTitle() == "Preparation tools"
+    assert view.inspection_dock.allowedAreas() == Qt.DockWidgetArea.BottomDockWidgetArea
     assert view.inspection_stack.currentWidget() is view.preparation_tabs
     assert [view.preparation_tabs.tabText(i) for i in range(2)] == ["Processing", "Segmentation"]
     assert view.preparation_tabs.currentWidget() is view.processing_panel
@@ -23,15 +24,15 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.inspection_tabs.tabText(model_index) == "Model"
     assert not view.inspection_tabs.isTabVisible(model_index)
     assert not view.clear_mask_button.isVisible()
-    scroll = view.acquisition_dock.widget()
+    content = view.acquisition_dock.widget()
     notice = next(
         label
-        for label in scroll.widget().findChildren(QLabel)
+        for label in content.findChildren(QLabel)
         if label.text().startswith("Research software")
     )
     assert view.data_tabs.geometry().bottom() < notice.y()
-    assert notice.geometry().bottom() < scroll.viewport().height()
-    assert scroll.verticalScrollBar().maximum() == 0
+    assert notice.geometry().bottom() < content.height()
+    assert view.input_dock.size() == view.output_dock.size()
     assert not view.import_panel.isHidden()
     assert not view.inputs_heading.isHidden()
     layout = view.import_panel.parentWidget().layout()
@@ -46,7 +47,8 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     view.workspace_tabs.setCurrentIndex(1)
     qt_app.processEvents()
     assert view.input_dock is prepared
-    assert view.input_browser is prepared.widget()
+    assert view.input_browser.parentWidget() is prepared.widget()
+    assert view.input_dock.size() == view.output_dock.size()
     assert window.dockWidgetArea(prepared) == left
     assert prepared.windowTitle() == prepared_title
     assert prepared.width() == prepared_width
@@ -65,7 +67,8 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     view.workspace_tabs.setCurrentIndex(2)
     qt_app.processEvents()
     assert view.input_dock is maps
-    assert view.input_browser is maps.widget()
+    assert view.input_browser.parentWidget() is maps.widget()
+    assert view.input_dock.size() == view.output_dock.size()
     assert window.dockWidgetArea(maps) == left
     assert maps.windowTitle() == maps_title
     assert maps.width() == maps_width
@@ -109,9 +112,6 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
     desktop_window.resize(desktop_window.minimumSize())
     desktop_window.show()
     qt_app.processEvents()
-    dock = desktop_window.view.acquisition_dock
-    assert dock.widget().horizontalScrollBar().maximum() == 0
-    assert dock.widget().verticalScrollBar().maximum() == 0
     actions = [
         desktop_window.open_project_action,
         desktop_window.import_dicom_action,
@@ -128,6 +128,45 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
         "Select a folder containing classic DICOM MR series",
         "Import NIfTI datasets",
     ]
+
+
+def test_sidebar_pages_fit_without_scrolling_and_keep_selection(desktop_window, series, qt_app):
+    window = desktop_window
+    window.resize(window.minimumSize())
+    window.show()
+    window.set_series(series, "Source")
+    project = window.workspace.project
+    ids = [
+        project.add_segmentation(
+            window.workspace.dataset_id, np.ones(series.shape, dtype=bool), "Long mask " * 20
+        ).id
+        for _ in range(24)
+    ]
+    window.project_actions.refresh()
+    qt_app.processEvents()
+    browser = window.view.output_browser
+    group = browser.topLevelItem(0)
+    group.child(0).setSelected(True)
+    seen = set()
+    while True:
+        assert browser.horizontalScrollBar().maximum() == browser.verticalScrollBar().maximum() == 0
+        for index in range(group.childCount()):
+            item = group.child(index)
+            if not item.isHidden():
+                assert browser.viewport().rect().contains(browser.visualItemRect(item))
+                seen.add(index)
+        if not browser.next_page.isEnabled():
+            break
+        browser.next_page.click()
+        qt_app.processEvents()
+    assert seen == set(range(len(ids)))
+    assert browser.object_ids() == ids[:1]
+    group.child(len(ids) - 1).setSelected(True)
+    assert set(browser.object_ids()) == {ids[0], ids[-1]}
+    browser.select_object(ids[0])
+    assert browser.currentItem() is group.child(0)
+    assert not browser.currentItem().isHidden()
+    assert not browser.previous_page.isEnabled()
 
 
 def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series):

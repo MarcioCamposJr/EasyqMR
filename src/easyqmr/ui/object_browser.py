@@ -1,13 +1,18 @@
 """The same project objects appear as inputs and outputs across workspaces."""
 
 import numpy as np
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QTreeWidgetItemIterator,
+    QWidget,
 )
 
 from easyqmr.application.project import ObjectKind
@@ -80,10 +85,103 @@ class ObjectBrowser(QTreeWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setMinimumWidth(210)
         self._signature = None
+        self._pager = None
+        self._page = 0
+
+    def add_pager(self, layout):
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.header().setStretchLastSection(False)
+        self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+
+        self._pager = QWidget()
+        policy = self._pager.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._pager.setSizePolicy(policy)
+        controls = QHBoxLayout(self._pager)
+        controls.setContentsMargins(6, 0, 6, 6)
+        self.previous_page = QPushButton("Previous")
+        self.next_page = QPushButton("Next")
+        self.previous_page.setAccessibleName("Previous page")
+        self.next_page.setAccessibleName("Next page")
+        self.page_label = QLabel()
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        controls.addWidget(self.previous_page)
+        controls.addWidget(self.page_label, 1)
+        controls.addWidget(self.next_page)
+        self.previous_page.clicked.connect(lambda: self._paginate(step=-1))
+        self.next_page.clicked.connect(lambda: self._paginate(step=1))
+        layout.addWidget(self._pager)
+        self._pager.hide()
+
+        self._page_layout = QTimer(self)
+        self._page_layout.setSingleShot(True)
+        self._page_layout.timeout.connect(self._paginate)
+        self.itemExpanded.connect(lambda _: self._page_layout.start())
+        self.itemCollapsed.connect(lambda _: self._page_layout.start())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._pager is not None:
+            self._page_layout.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._pager is not None:
+            current = self.currentItem()
+            if current is not None and current.isHidden():
+                current = None
+            self._paginate(anchor=current)
+
+    def _paginate(self, *, step=0, anchor=None):
+        if self._pager is None or not self.isVisible() or self.viewport().height() <= 0:
+            return
+        pages = [set()]
+        items = []
+        heights = {}
+        used = 0
+        iterator = QTreeWidgetItemIterator(self)
+        while (item := iterator.value()) is not None:
+            iterator += 1
+            items.append(item)
+            parents = []
+            parent = item.parent()
+            while parent is not None and parent.isExpanded():
+                parents.append(parent)
+                parent = parent.parent()
+            if parent is not None:
+                continue
+            heights[item] = self.sizeHintForIndex(self.indexFromItem(item)).height()
+            branch = {item, *parents}
+            added_height = sum(heights[row] for row in branch - pages[-1])
+            if pages[-1] and used + added_height > self.viewport().height():
+                pages.append(set())
+                used = 0
+                added_height = sum(heights[row] for row in branch)
+            pages[-1].update(branch)
+            used += added_height
+
+        if anchor is not None and (self._page >= len(pages) or anchor not in pages[self._page]):
+            self._page = next((i for i, page in enumerate(pages) if anchor in page), self._page)
+        self._page = max(0, min(self._page + step, len(pages) - 1))
+        for item in items:
+            item.setHidden(item not in pages[self._page])
+        self.verticalScrollBar().setValue(0)
+        self.previous_page.setEnabled(self._page > 0)
+        self.next_page.setEnabled(self._page < len(pages) - 1)
+        self.page_label.setText(f"Page {self._page + 1} of {len(pages)}")
+        self._pager.setVisible(len(pages) > 1)
+
+    def _selected_rows(self):
+        # QTreeWidget.selectedItems() skips selections on other pages.
+        return dict.fromkeys(
+            self.itemFromIndex(index) for index in self.selectionModel().selectedIndexes()
+        )
 
     def object_ids(self):
         ids = []
-        for item in self.selectedItems():
+        for item in self._selected_rows():
             object_id = item.data(0, Qt.ItemDataRole.UserRole)
             if object_id:
                 ids.append(object_id)
@@ -103,8 +201,15 @@ class ObjectBrowser(QTreeWidget):
                 and item.data(0, OBSERVATION_ROLE) == observation
             ):
                 self.blockSignals(True)
+                if self._pager is not None:
+                    parent = item.parent()
+                    while parent is not None:
+                        parent.setExpanded(True)
+                        parent = parent.parent()
+                    self._paginate(anchor=item)
                 self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
-                self.scrollToItem(item)
+                if self._pager is None:
+                    self.scrollToItem(item)
                 self.blockSignals(False)
                 return
             iterator += 1
@@ -130,6 +235,8 @@ class ObjectBrowser(QTreeWidget):
         # Selection changes must not destroy items inside Qt's selection event.
         if signature == self._signature:
             return
+        if self._signature is not None and signature[:2] != self._signature[:2]:
+            self._page = 0
         self._signature = signature
         large_previews = self.role == "prepared"
         selected = {
@@ -137,7 +244,7 @@ class ObjectBrowser(QTreeWidget):
                 item.data(0, Qt.ItemDataRole.UserRole) or item.data(0, IMPORT_GROUP_ROLE),
                 item.data(0, OBSERVATION_ROLE),
             )
-            for item in self.selectedItems()
+            for item in self._selected_rows()
         }
         current = self.currentItem()
         current_key = (
@@ -153,7 +260,7 @@ class ObjectBrowser(QTreeWidget):
 
         def add_node(parent, node):
             stale = states[node.id]
-            name = node.name
+            name = " ".join(node.name.split())
             if node.kind == ObjectKind.MAP and node.payload.unit:
                 name += f" ({node.payload.unit})"
             if node.kind == ObjectKind.SEGMENTATION:
@@ -163,7 +270,9 @@ class ObjectBrowser(QTreeWidget):
             item.setIcon(0, thumbnail(node, 72 if large_previews else 36))
             if large_previews:
                 item.setSizeHint(0, QSize(0, 84))
-            item.setToolTip(0, f"{node.kind.value} · revision {node.revision}\n{node.operation}")
+            item.setToolTip(
+                0, f"{node.name}\n{node.kind.value} · revision {node.revision}\n{node.operation}"
+            )
             if node.kind == ObjectKind.SEGMENTATION:
                 source = project.get(node.parents[0].id).name if node.parents else "Unknown source"
                 item.setToolTip(
@@ -190,7 +299,7 @@ class ObjectBrowser(QTreeWidget):
                 for node in sets:
                     parent = add_node(group, node)
                     count = node.payload.observation_count
-                    parent.setText(0, f"{node.name}\n{count} images · shared ROIs")
+                    parent.setText(0, f"{parent.text(0)}\n{count} images · shared ROIs")
                     parent.setToolTip(
                         0, f"{node.name}\nROIs belong to this set and apply to all {count} images."
                     )
@@ -198,7 +307,7 @@ class ObjectBrowser(QTreeWidget):
                     for observation in range(count):
                         caption = (
                             f"Image {observation + 1}\n"
-                            f"{node.payload.observation_label(observation)}"
+                            f"{' '.join(node.payload.observation_label(observation).split())}"
                         )
                         child = QTreeWidgetItem(parent, [caption])
                         child.setData(0, Qt.ItemDataRole.UserRole, node.id)
@@ -223,11 +332,11 @@ class ObjectBrowser(QTreeWidget):
                     parent = group
                     if isinstance(batch, dict) and batch.get("id") and batch.get("name"):
                         if batch["id"] not in batches:
-                            folder = QTreeWidgetItem(group, [batch["name"]])
+                            folder = QTreeWidgetItem(group, [" ".join(batch["name"].split())])
                             folder.setData(0, IMPORT_GROUP_ROLE, batch["id"])
                             folder.setToolTip(
                                 0,
-                                "Separate import group. Select this group and "
+                                f"{batch['name']}\nSeparate import group. Select this group and "
                                 "use Create image set to share an ROI across its images.",
                             )
                             if (batch["id"], None) == current_key:
@@ -274,4 +383,5 @@ class ObjectBrowser(QTreeWidget):
                 for node in project.items(kind):
                     add_node(group, node)
         self.expandAll()
+        self._paginate(anchor=self.currentItem())
         self.blockSignals(False)

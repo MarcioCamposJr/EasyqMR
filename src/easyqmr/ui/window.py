@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
         self.view.plane_i_view.show_empty("Loading acquisition…")
         self.view.plane_j_view.show_empty("Loading acquisition…")
         self.view.confirm_sequence.setChecked(False)
-        self.view.source_label.setText(
+        self.view.set_source_label(
             f"{self.workspace.label} · revision {self.workspace.dataset_revision}"
         )
         shape = " × ".join(str(value) for value in acquisition.shape)
@@ -401,8 +401,10 @@ class MainWindow(QMainWindow):
             for key, values in acquisition.parameters.items()
         )
         self.view.metadata.setText(
-            f"{acquisition.source_format}\nMatrix: {shape}\n"
-            f"Voxel: {spacing[0]:g} × {spacing[1]:g} × {spacing[2]:g} mm\n"
+            f"Matrix: {shape}\nVoxel: {spacing[0]:g} × {spacing[1]:g} × {spacing[2]:g} mm"
+        )
+        self.view.metadata.setToolTip(
+            f"{acquisition.source_format}\n{self.view.metadata.text()}\n"
             f"Observations: {acquisition.observation_count}\n{parameters}"
         )
         self.view.echo_combo.blockSignals(True)

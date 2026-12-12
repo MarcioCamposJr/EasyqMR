@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -34,6 +35,8 @@ from easyqmr.ui.processing_panel import ProcessingPanel
 from easyqmr.ui.segmentation_panel import SegmentationPanel
 from easyqmr.ui.vtk_chart import DecayViewer, DistributionViewer
 from easyqmr.ui.vtk_image import ImageViewer
+
+SIDEBAR_WIDTH = 320
 
 
 def label(text, name=None):
@@ -189,9 +192,8 @@ class WorkspaceView(QWidget):
 
     def _build_acquisition_dock(self, controller):
         self.acquisition_dock = self._sidebar("Project", "acquisitionDock")
-        content = QWidget()
-        content.setObjectName("dockContent")
-        content.setMinimumWidth(255)
+        content = QFrame()
+        content.setObjectName("sidebarContent")
         layout = QVBoxLayout(content)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
@@ -200,13 +202,14 @@ class WorkspaceView(QWidget):
         self.inputs_heading = label("Inputs", "section")
         layout.addWidget(self.inputs_heading)
         self.source_label = label("No acquisition loaded", "muted")
-        self.source_label.setWordWrap(True)
         self.source_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.source_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.source_label)
         self.project_browser = self._object_browser("datasets")
         self.project_browser.setMinimumHeight(self.project_browser.minimumSizeHint().height())
         self.project_browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         layout.addWidget(self.project_browser, 2)
+        self.project_browser.add_pager(layout)
         self.data_tabs = QTabWidget()
         data_tab = QWidget()
         data_layout = QVBoxLayout(data_tab)
@@ -234,12 +237,7 @@ class WorkspaceView(QWidget):
         note = label("Research software. Clinical validation pending.", "muted")
         note.setWordWrap(True)
         layout.addWidget(note)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scrollbar_width = scroll.verticalScrollBar().sizeHint().width()
-        scroll.setMinimumWidth(content.minimumWidth() + scrollbar_width)
-        scroll.setWidget(content)
-        self.acquisition_dock.setWidget(scroll)
+        self.acquisition_dock.setWidget(content)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -250,6 +248,16 @@ class WorkspaceView(QWidget):
         self.cancel_button.clicked.connect(controller.cancel_task)
         controller.statusBar().addPermanentWidget(self.cancel_button)
         self.cancel_button.hide()
+
+    def set_source_label(self, text):
+        margins = self.acquisition_dock.widget().layout().contentsMargins()
+        width = SIDEBAR_WIDTH - margins.left() - margins.right()
+        self.source_label.setText(
+            self.source_label.fontMetrics().elidedText(
+                " ".join(text.split()), Qt.TextElideMode.ElideRight, width
+            )
+        )
+        self.source_label.setToolTip(text)
 
     def add_import_actions(self, project, dicom, nifti):
         layout = QGridLayout(self.import_panel)
@@ -361,6 +369,7 @@ class WorkspaceView(QWidget):
     def _build_inspection_dock(self, controller):
         self.inspection_dock = QDockWidget("Quantitative inspection", controller)
         self.inspection_dock.setObjectName("inspectionDock")
+        self.inspection_dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea)
         tabs = QTabWidget()
         self.inspection_tabs = tabs
         self._build_model_panel(controller)
@@ -447,6 +456,8 @@ class WorkspaceView(QWidget):
         dock = QDockWidget(title, self.controller)
         dock.setObjectName(name)
         dock.setProperty("workflowSidebar", True)
+        dock.setFixedWidth(SIDEBAR_WIDTH)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
         dock.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
@@ -465,9 +476,15 @@ class WorkspaceView(QWidget):
 
     def _object_dock(self, title, name, role):
         dock = self._sidebar(title, name)
+        content = QFrame()
+        content.setObjectName("sidebarContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(1, 0, 1, 1)
         browser = self._object_browser(role)
         browser.itemClicked.connect(lambda *_: self.controller.project_actions.selected(browser))
-        dock.setWidget(browser)
+        layout.addWidget(browser, 1)
+        browser.add_pager(layout)
+        dock.setWidget(content)
         return dock, browser
 
     def set_sidebar_stage(self, index):
@@ -476,11 +493,6 @@ class WorkspaceView(QWidget):
             return
         self.input_dock, self.output_dock = docks
         self.input_browser, self.output_browser = self.side_browsers[index : index + 2]
-        default_widths = (285 if index == 0 else 340, 340)
-        widths = [
-            dock.width() if dock.isVisible() and not dock.isFloating() else width
-            for dock, width in zip(docks, default_widths, strict=True)
-        ]
         for dock in self.side_docks:
             dock.toggleViewAction().setVisible(dock in docks)
             if dock not in docks:
@@ -490,11 +502,8 @@ class WorkspaceView(QWidget):
             (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea),
             strict=True,
         ):
-            if dock.isFloating():
-                dock.setFloating(False)
             self.controller.addDockWidget(area, dock)
             dock.show()
-        self.controller.resizeDocks(docks, widths, Qt.Orientation.Horizontal)
 
     @property
     def dataset_browser(self):

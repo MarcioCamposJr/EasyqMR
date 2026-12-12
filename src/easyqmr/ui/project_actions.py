@@ -94,7 +94,7 @@ class ProjectActions:
         if (
             stage == "quantification"
             and self.state.mask_id is not None
-            and not view.input_browser.selectedItems()
+            and not view.input_browser.object_ids()
         ):
             view.input_browser.select_object(self.state.mask_id)
         self.window.render()
@@ -288,7 +288,7 @@ class ProjectActions:
                     self.state.project.rename(object_id, name)
                     if self.state.dataset_id == object_id:
                         self.state.label = name
-                        self.window.view.source_label.setText(name)
+                        self.window.view.set_source_label(name)
                     if self.state.mask_id == object_id:
                         self.window.view.mask_label.setText(self.window.mask_description())
             elif action == duplicate:
@@ -785,9 +785,10 @@ class ProjectActions:
             view.report_view.clear()
             view.echo_combo.clear()
             view.map_combo.clear()
-            view.source_label.setText("No acquisition loaded")
+            view.set_source_label("No acquisition loaded")
             view.mask_label.setText(self.window.mask_description())
             view.metadata.setText("Import a dataset to begin.")
+            view.metadata.setToolTip("")
             for metric in view.metric_labels:
                 metric.setText("—")
         self.window.view.workspace_tabs.setCurrentIndex(0)
