@@ -5,7 +5,6 @@ from easyqmr.application.project import ObjectKind
 
 def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series, qt_app):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QLabel
 
     window = desktop_window
     window.resize(window.minimumSize())
@@ -25,13 +24,7 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert not view.inspection_tabs.isTabVisible(model_index)
     assert not view.clear_mask_button.isVisible()
     content = view.acquisition_dock.widget()
-    notice = next(
-        label
-        for label in content.findChildren(QLabel)
-        if label.text().startswith("Research software")
-    )
-    assert view.acquisition_details.geometry().bottom() < notice.y()
-    assert notice.geometry().bottom() < content.height()
+    assert content.rect().contains(view.acquisition_details.geometry())
     assert view.input_dock.size() == view.output_dock.size()
     assert not view.import_panel.isHidden()
     assert not view.inputs_heading.isHidden()
@@ -87,6 +80,24 @@ def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, ser
     assert view.import_panel.isVisible()
     assert view.output_dock is prepared
     assert window.dockWidgetArea(prepared) == right
+
+
+def test_research_notice_is_in_about_after_view_menu(desktop_window, monkeypatch):
+    from PySide6.QtWidgets import QLabel, QMessageBox
+
+    window = desktop_window
+    menus = window.menuBar().actions()
+    assert [action.text() for action in menus] == ["File", "View", "Help"]
+    notices = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda parent, title, text: notices.append(text)
+    )
+    menus[-1].menu().actions()[0].trigger()
+    assert len(notices) == 1
+    assert "Research software" in notices[0]
+    assert "Clinical validation pending" in notices[0]
+    labels = window.view.acquisition_dock.widget().findChildren(QLabel)
+    assert all("Research software" not in label.text() for label in labels)
 
 
 def test_sidebar_colors_surround_panels_on_both_sides(desktop_window, qt_app):

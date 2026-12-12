@@ -95,6 +95,12 @@ class MainWindow(QMainWindow):
         self.export_action = menu.addAction("Export analysis…")
         self.export_action.setShortcut("Ctrl+E")
         self.export_action.triggered.connect(self.export_results)
+        display = self.menuBar().addMenu("View")
+        for dock in self.view.side_docks:
+            display.addAction(dock.toggleViewAction())
+        display.addAction(self.view.inspection_dock.toggleViewAction())
+        history = display.addAction("Processing history…")
+        history.triggered.connect(self.project_actions.show_history)
         about = self.menuBar().addMenu("Help")
         action = about.addAction("About EasyqMR")
         action.triggered.connect(
@@ -102,16 +108,11 @@ class MainWindow(QMainWindow):
                 self,
                 "EasyqMR",
                 f"EasyqMR {__version__}\nInbrain Lab\n\n"
-                "Quantitative MRI for research.\nNot validated for diagnostic use.\n\n"
+                "Research software for quantitative MRI.\n"
+                "Clinical validation pending. Not validated for diagnostic use.\n\n"
                 "Relaxometry times are in milliseconds; R² does not establish clinical validity.",
             )
         )
-        display = self.menuBar().addMenu("View")
-        for dock in self.view.side_docks:
-            display.addAction(dock.toggleViewAction())
-        display.addAction(self.view.inspection_dock.toggleViewAction())
-        history = display.addAction("Processing history…")
-        history.triggered.connect(self.project_actions.show_history)
 
     def set_interaction_mode(self, mode):
         self.view.tool_group.setExclusive(False)

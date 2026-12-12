@@ -241,9 +241,6 @@ class WorkspaceView(QWidget):
         self.combine_button.clicked.connect(lambda: controller.project_actions.combine_selected())
         data_layout.addWidget(self.combine_button)
         layout.addWidget(self.acquisition_details)
-        note = label("Research software. Clinical validation pending.", "muted")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         self.acquisition_dock.setWidget(content)
 
         self.progress = QProgressBar()
