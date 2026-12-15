@@ -1,9 +1,11 @@
 """Image-by-image protocol review for import, editing and dataset combination."""
 
 import json
+from html import escape
 from types import SimpleNamespace
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -15,9 +17,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTableView,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -39,6 +41,22 @@ TECHNIQUES = {
     "Diffusion": ("BValue",),
     "Time series": ("Time",),
 }
+
+
+def _metadata_rows(value, path):
+    if isinstance(value, dict) and value:
+        for key, entry in value.items():
+            yield from _metadata_rows(entry, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, (list, tuple)) and any(
+        isinstance(entry, (dict, list, tuple)) for entry in value
+    ):
+        for index, entry in enumerate(value):
+            yield from _metadata_rows(entry, f"{path}[{index}]")
+    else:
+        text = (
+            value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        )
+        yield path, text
 
 
 class AcquisitionEditor(QDialog):
@@ -196,9 +214,36 @@ class AcquisitionEditor(QDialog):
             copy.clicked.connect(lambda checked=False, keys=parameters: self._copy_values(keys))
             page_layout.addWidget(copy)
             self.tabs.addTab(page, technique)
-        self.metadata_view = QPlainTextEdit()
-        self.metadata_view.setReadOnly(True)
-        self.tabs.addTab(self.metadata_view, "Original metadata")
+        self.metadata_page = QWidget()
+        metadata_layout = QVBoxLayout(self.metadata_page)
+        self.metadata_search = QLineEdit()
+        self.metadata_search.setPlaceholderText("Search fields or values…")
+        self.metadata_search.setAccessibleName("Search metadata")
+        self.metadata_search.setClearButtonEnabled(True)
+        metadata_layout.addWidget(self.metadata_search)
+        self.metadata_model = QStandardItemModel(0, 2, self.metadata_page)
+        self.metadata_model.setHorizontalHeaderLabels(["Field", "Value"])
+        self._metadata_dataset = None
+        metadata_filter = QSortFilterProxyModel(self.metadata_page)
+        metadata_filter.setSourceModel(self.metadata_model)
+        metadata_filter.setFilterKeyColumn(-1)
+        metadata_filter.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.metadata_search.textChanged.connect(metadata_filter.setFilterFixedString)
+        self.metadata_view = QTableView()
+        self.metadata_view.setModel(metadata_filter)
+        self.metadata_view.setAccessibleName("Original metadata")
+        self.metadata_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.metadata_view.setWordWrap(False)
+        self.metadata_view.verticalHeader().hide()
+        self.metadata_view.setColumnWidth(0, 240)
+        self.metadata_view.horizontalHeader().setStretchLastSection(True)
+        focus_results = QShortcut(self.metadata_search)
+        focus_results.setKeys([QKeySequence(Qt.Key.Key_Return), QKeySequence(Qt.Key.Key_Enter)])
+        focus_results.setContext(Qt.ShortcutContext.WidgetShortcut)
+        focus_results.activated.connect(self.metadata_view.setFocus)
+        metadata_layout.addWidget(self.metadata_view)
+        self.tabs.addTab(self.metadata_page, "Original metadata")
+        self.tabs.currentChanged.connect(self._update_metadata)
         right_layout.addWidget(self.tabs, 1)
         self.protocol_status = QLabel()
         self.protocol_status.setWordWrap(True)
@@ -275,10 +320,25 @@ class AcquisitionEditor(QDialog):
         for key, field in self.fields.items():
             value = row.get(key, "")
             field.setText(f"{value:g}" if isinstance(value, (int, float)) else str(value))
-        self.metadata_view.setPlainText(
-            json.dumps(acquisition.metadata, ensure_ascii=False, indent=2, default=str)
-        )
+        self._update_metadata()
         self._update_status()
+
+    def _update_metadata(self):
+        if self._current is None or self.tabs.currentWidget() is not self.metadata_page:
+            return
+        dataset, _ = self._current
+        if dataset == self._metadata_dataset:
+            return
+        self._metadata_dataset = dataset
+        self.metadata_model.removeRows(0, self.metadata_model.rowCount())
+        metadata = self.acquisitions[dataset].metadata
+        if not metadata:
+            return
+        for field, value in _metadata_rows(metadata, ""):
+            items = [QStandardItem(field), QStandardItem(value)]
+            for item in items:
+                item.setToolTip(f"<qt>{escape(item.text())}</qt>")
+            self.metadata_model.appendRow(items)
 
     def _edit(self, key, value):
         if self._current is not None:

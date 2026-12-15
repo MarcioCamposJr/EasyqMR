@@ -47,6 +47,48 @@ def test_large_editor_edits_each_image_and_preserves_values_on_other_tabs(qt_app
     dialog.close()
 
 
+def test_import_metadata_table_filters_fields_and_values_for_the_selected_dataset(qt_app, series):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from easyqmr.ui.acquisition_editor import AcquisitionEditor
+
+    acquisition = Acquisition(series.data[..., 0], series.affine)
+    first = replace(
+        acquisition,
+        metadata={"SeriesDescription": "Cérebro", "Frames": [{"EchoTime": 10, "Position": [0, 1]}]},
+    )
+    second = replace(acquisition, metadata={"SeriesDescription": "Reference"})
+    dialog = AcquisitionEditor(
+        [first, second, acquisition], ["First", "Second", "Empty"], mode="import"
+    )
+    dialog.tabs.setCurrentWidget(dialog.metadata_page)
+    dialog.show()
+    qt_app.processEvents()
+    search = dialog.metadata_search
+    model = dialog.metadata_view.model()
+    assert model.rowCount() == 3
+
+    search.setText("frames[0].echotime")
+    assert model.rowCount() == 1
+    assert model.index(0, 1).data() == "10"
+    search.setText("CÉREBRO")
+    assert model.rowCount() == 1
+    assert model.index(0, 0).data() == "SeriesDescription"
+    search.setFocus()
+    QTest.keyClick(search, Qt.Key.Key_Return)
+    assert dialog.isVisible()
+
+    dialog.image_list.setCurrentRow(1)
+    assert model.rowCount() == 0
+    search.clear()
+    assert model.rowCount() == 1
+    assert model.index(0, 1).data() == "Reference"
+    dialog.image_list.setCurrentRow(2)
+    assert model.rowCount() == 0
+    dialog.close()
+
+
 def test_editor_rejects_invalid_values_and_geometry_until_corrected(qt_app, series):
     from PySide6.QtWidgets import QDialog
 
