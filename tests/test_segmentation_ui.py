@@ -173,7 +173,7 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
         button.click()
     assert calls == [
         "Open project",
-        "Select a folder containing classic DICOM MR series",
+        "Select a folder containing DICOM MR series",
         "Import NIfTI datasets",
     ]
 

@@ -411,9 +411,7 @@ class MainWindow(QMainWindow):
     def open_dicom(self):
         if self.task is not None:
             return
-        path = QFileDialog.getExistingDirectory(
-            self, "Select a folder containing classic DICOM MR series"
-        )
+        path = QFileDialog.getExistingDirectory(self, "Select a folder containing DICOM MR series")
         if path:
             self._start_task(
                 lambda progress, cancelled: [

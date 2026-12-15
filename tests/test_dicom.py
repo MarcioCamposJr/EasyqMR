@@ -1,8 +1,14 @@
 import numpy as np
 import pydicom
 import pytest
-from pydicom.dataset import FileDataset, FileMetaDataset
-from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
+from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
+from pydicom.uid import (
+    EnhancedMRImageStorage,
+    ExplicitVRLittleEndian,
+    MRImageStorage,
+    RLELossless,
+    generate_uid,
+)
 
 from easyqmr.application.analysis import analyze
 from easyqmr.io.dicom import load_dicom, load_dicom_acquisition, load_dicom_acquisitions
@@ -58,14 +64,137 @@ def test_dicom_geometry_scaling_and_t2(dicom_directory):
     assert "PRIVATE" not in str(result.report)
 
 
+@pytest.fixture
+def enhanced_mr(dicom_directory):
+    def item(**values):
+        dataset = Dataset()
+        dataset.update(values)
+        return [dataset]
+
+    files = sorted(dicom_directory.glob("*.dcm"), reverse=True)
+    images = [pydicom.dcmread(path) for path in files]
+    reference = images[0]
+    reference.SOPClassUID = reference.file_meta.MediaStorageSOPClassUID = EnhancedMRImageStorage
+    reference.SeriesDescription = "Enhanced MR"
+    reference.NumberOfFrames = len(images)
+    reference.SharedFunctionalGroupsSequence = item(
+        PixelMeasuresSequence=item(PixelSpacing=reference.PixelSpacing, SliceThickness=4),
+        PlaneOrientationSequence=item(ImageOrientationPatient=reference.ImageOrientationPatient),
+        MRTimingAndRelatedParametersSequence=item(RepetitionTime=3000, FlipAngle=90),
+        MRImageFrameTypeSequence=item(
+            FrameType=["ORIGINAL", "PRIMARY", "OTHER", "NONE"], ComplexImageComponent="MAGNITUDE"
+        ),
+    )
+    pixels = b"".join(ds.PixelData for ds in images)
+    reference.PerFrameFunctionalGroupsSequence = [
+        item(
+            PlanePositionSequence=item(ImagePositionPatient=ds.ImagePositionPatient),
+            MREchoSequence=item(EffectiveEchoTime=float(ds.EchoTime)),
+            PixelValueTransformationSequence=item(
+                RescaleSlope=i + 1, RescaleIntercept=10 - i, RescaleType="US"
+            ),
+            FrameContentSequence=item(
+                StackID="1", InStackPositionNumber=int(ds.ImagePositionPatient[2] > 30) + 1
+            ),
+        )[0]
+        for i, ds in enumerate(images)
+    ]
+    for attribute in (
+        "EchoTime",
+        "RepetitionTime",
+        "FlipAngle",
+        "ImagePositionPatient",
+        "ImageOrientationPatient",
+        "PixelSpacing",
+        "SliceThickness",
+    ):
+        delattr(reference, attribute)
+    for path in files:
+        path.unlink()
+    reference.PixelData = pixels
+    path = dicom_directory / "enhanced.dcm"
+    reference.save_as(path, enforce_file_format=True)
+    return path
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_enhanced_mr_preserves_geometry_and_per_frame_scaling(enhanced_mr, compressed):
+    ds = pydicom.dcmread(enhanced_mr)
+    if compressed:
+        ds.compress(RLELossless)
+        ds.save_as(enhanced_mr, enforce_file_format=True)
+    acquisitions = load_dicom_acquisitions(enhanced_mr.parent)
+    assert len(acquisitions) == 1
+    acquisition = acquisitions[0]
+    assert acquisition.sources == (enhanced_mr,)
+    assert acquisition.data.shape == (5, 4, 2, 4)
+    np.testing.assert_array_equal(acquisition.parameters["EchoTime"], [10, 30, 60, 90])
+    np.testing.assert_array_equal(acquisition.parameters["RepetitionTime"], [3000] * 4)
+    np.testing.assert_array_equal(acquisition.parameters["FlipAngle"], [90] * 4)
+    np.testing.assert_allclose(
+        acquisition.affine, [[-3, 0, 0, -10], [0, -2, 0, -20], [0, 0, 4, 30], [0, 0, 0, 1]]
+    )
+    for i, frame in enumerate(ds.PerFrameFunctionalGroupsSequence):
+        position = frame.PlanePositionSequence[0].ImagePositionPatient
+        z = int(position[2] > 30)
+        te = frame.MREchoSequence[0].EffectiveEchoTime
+        e = [10, 30, 60, 90].index(te)
+        expected = ds.pixel_array[i].astype(float) * (i + 1) + (10 - i)
+        np.testing.assert_array_equal(acquisition.data[:, :, z, e], expected.T)
+        assert acquisition.metadata["DICOMFrames"][i]["FrameNumber"] == i + 1
+    assert "52009230" in acquisition.metadata["DICOMReferenceHeader"]
+
+
+@pytest.mark.parametrize("slice_count", [1, 2])
+def test_enhanced_mr_without_echo_metadata_imports_one_anatomical_volume(enhanced_mr, slice_count):
+    ds = pydicom.dcmread(enhanced_mr)
+    indices = [
+        i
+        for i, frame in enumerate(ds.PerFrameFunctionalGroupsSequence)
+        if frame.MREchoSequence[0].EffectiveEchoTime == 10
+    ][:slice_count]
+    ds.PixelData = ds.pixel_array[indices].tobytes()
+    ds.PerFrameFunctionalGroupsSequence = [ds.PerFrameFunctionalGroupsSequence[i] for i in indices]
+    ds.NumberOfFrames = len(indices)
+    for frame in ds.PerFrameFunctionalGroupsSequence:
+        del frame.MREchoSequence
+    ds.save_as(enhanced_mr, enforce_file_format=True)
+    acquisition = load_dicom_acquisition(enhanced_mr.parent)
+    assert acquisition.data.shape == (5, 4, slice_count, 1)
+    np.testing.assert_array_equal(acquisition.affine[:3, 2], [0, 0, 4])
+    assert "EchoTime" not in acquisition.parameters
+    with pytest.raises(ValueError, match="explicit echo times"):
+        acquisition.echo_series()
+
+
+@pytest.mark.parametrize(
+    "change,match", [("position", "position"), ("stack", "spatial stack"), ("echo", "every frame")]
+)
+def test_rejects_ambiguous_enhanced_frames(enhanced_mr, change, match):
+    ds = pydicom.dcmread(enhanced_mr)
+    frame = ds.PerFrameFunctionalGroupsSequence[0]
+    if change == "position":
+        del frame.PlanePositionSequence
+    elif change == "stack":
+        frame.FrameContentSequence[0].StackID = "2"
+    else:
+        del frame.MREchoSequence
+    ds.save_as(enhanced_mr, enforce_file_format=True)
+    with pytest.raises(ValueError, match=match):
+        load_dicom_acquisition(enhanced_mr.parent)
+
+
+@pytest.mark.parametrize("directory_fixture", ["dicom_directory", "enhanced_mr"])
 def test_dicom_import_uses_folder_selection_and_reviews_echo_times(
-    desktop_window, dicom_directory, monkeypatch
+    desktop_window, directory_fixture, request, monkeypatch
 ):
     from PySide6.QtWidgets import QDialog, QFileDialog
     from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
+    path = request.getfixturevalue(directory_fixture)
+    dicom_directory = path if path.is_dir() else path.parent
     monkeypatch.setattr(
         QFileDialog, "getExistingDirectory", lambda parent, title: str(dicom_directory)
     )
