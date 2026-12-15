@@ -16,8 +16,11 @@ PARAMETERS = {
     "InversionTime": ("Inversion time", "ms"),
     "RepetitionTime": ("Repetition time", "ms"),
     "FlipAngle": ("Flip angle", "deg"),
+    "SpinLockTime": ("Spin-lock time", "ms"),
     "BValue": ("b-value", "s/mm²"),
     "Time": ("Time point", "s"),
+    "TriggerTime": ("Trigger time", "ms"),
+    "TemporalPosition": ("Temporal position", ""),
 }
 
 
@@ -109,6 +112,17 @@ class Acquisition:
         times = self.parameters.get("EchoTime")
         if times is None:
             raise ValueError("T2 fitting requires explicit echo times in milliseconds.")
+        for key in (
+            "InversionTime",
+            "TriggerTime",
+            "RepetitionTime",
+            "FlipAngle",
+            "SpinLockTime",
+            "BValue",
+        ):
+            values = self.parameters.get(key)
+            if values is not None and not np.allclose(values, values[0]):
+                raise ValueError(f"T2/T2* fitting requires constant {PARAMETERS[key][0].lower()}.")
         return EchoSeries(self.observations, self.affine, times, self.sources, self.source_format)
 
     def observation_label(self, index):

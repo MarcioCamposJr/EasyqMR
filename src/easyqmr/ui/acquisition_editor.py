@@ -37,9 +37,9 @@ from easyqmr.core.acquisition import PARAMETERS
 from easyqmr.ui.object_browser import thumbnail
 
 TECHNIQUES = {
-    "Relaxometry": ("EchoTime", "InversionTime", "RepetitionTime", "FlipAngle"),
+    "Relaxometry": ("EchoTime", "InversionTime", "RepetitionTime", "FlipAngle", "SpinLockTime"),
     "Diffusion": ("BValue",),
-    "Time series": ("Time",),
+    "Time series": ("Time", "TriggerTime", "TemporalPosition"),
 }
 
 
@@ -188,8 +188,7 @@ class AcquisitionEditor(QDialog):
             page = QWidget()
             page_layout = QVBoxLayout(page)
             note = QLabel(
-                "Enter measured acquisition values. Leave unavailable parameters blank. "
-                "Times use milliseconds; image intensities are preserved."
+                "Enter measured values in the units shown. Leave unavailable parameters blank."
             )
             note.setWordWrap(True)
             note.setObjectName("muted")
@@ -307,6 +306,7 @@ class AcquisitionEditor(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(
             not (self.combine and self._combination_error)
         )
+        self._update_status()
 
     def _select_image(self, item, previous=None):
         if item is None:
@@ -367,12 +367,20 @@ class AcquisitionEditor(QDialog):
             self.image_list.setCurrentItem(item)
 
     def _update_status(self):
-        rows = [self.drafts[i][j] for i, j in self.observation_order]
-        missing = sum(row.get("EchoTime") in (None, "") for row in rows)
+        if self._current is None:
+            return
+        rows = (
+            [self.drafts[i][j] for i, j in self.observation_order]
+            if self.combine
+            else self.drafts[self._current[0]]
+        )
+        recorded = [
+            label
+            for key, (label, _) in PARAMETERS.items()
+            if any(row.get(key) not in (None, "") for row in rows)
+        ]
         self.protocol_status.setText(
-            f"Echo time: {len(rows) - missing} / {len(rows)} images configured. "
-            "T2/T2* fitting requires at least three distinct positive echo times. "
-            "Other technique parameters can be stored independently of the fitting models."
+            f"Recorded parameters · {', '.join(recorded)}" if recorded else ""
         )
 
     def accept(self):

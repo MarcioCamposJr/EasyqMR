@@ -6,6 +6,7 @@ import pytest
 
 from easyqmr.application.analysis import analyze, sha256_file
 from easyqmr.cli import main
+from easyqmr.io.acquisition import load_acquisition
 from easyqmr.io.export import export_analysis
 from easyqmr.io.nifti import load_nifti, sidecar_path
 from easyqmr.io.series import load_mask
@@ -25,6 +26,16 @@ def test_nifti_never_guesses_echo_times(nifti_path):
     sidecar_path(nifti_path).write_text('{"EchoTime": 0.02}')
     with pytest.raises(ValueError, match="array"):
         load_nifti(nifti_path)
+
+
+def test_nifti_acquisition_preserves_distinct_protocol_time_axes(nifti_path):
+    sidecar_path(nifti_path).write_text(
+        json.dumps({"SpinLockTime": [0, 0.01, 0.02, 0.03, 0.04], "TriggerTime": 0.2})
+    )
+    acquisition = load_acquisition(nifti_path)
+    np.testing.assert_array_equal(acquisition.parameters["SpinLockTime"], [0, 10, 20, 30, 40])
+    np.testing.assert_array_equal(acquisition.parameters["TriggerTime"], [200] * 5)
+    assert "InversionTime" not in acquisition.parameters
 
 
 def test_nifti_rejects_unknown_geometry_and_units(nifti_path, series):

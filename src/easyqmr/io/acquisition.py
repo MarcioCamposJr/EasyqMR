@@ -6,7 +6,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from easyqmr.core.acquisition import Acquisition
+from easyqmr.core.acquisition import PARAMETERS, Acquisition
 from easyqmr.io.nifti import sidecar_path
 
 
@@ -26,14 +26,14 @@ def load_acquisition(path, parameters=None):
         sources.append(sidecar)
     count = int(np.prod(image.shape[3:])) if len(image.shape) > 3 else 1
     protocol = {}
-    for key in ("EchoTime", "InversionTime", "RepetitionTime", "FlipAngle", "BValue", "Time"):
+    for key, (_, unit) in PARAMETERS.items():
         value = metadata.get(key)
         if value is None:
             continue
         values = np.asarray(value, dtype=float)
         if values.ndim == 0:
             values = np.repeat(values, count)
-        if key in ("EchoTime", "InversionTime", "RepetitionTime"):
+        if unit == "ms":
             values = values * 1000  # Sidecar times are seconds; internal protocol times are ms.
         protocol[key] = values
     protocol.update(parameters or {})

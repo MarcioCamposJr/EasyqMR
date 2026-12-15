@@ -9,7 +9,7 @@ from uuid import uuid4
 import numpy as np
 
 from easyqmr.application.project import ObjectKind
-from easyqmr.core.acquisition import Acquisition, same_geometry
+from easyqmr.core.acquisition import PARAMETERS, Acquisition, same_geometry
 
 
 def suggest_group_name(labels):
@@ -78,11 +78,10 @@ def edit_parameters(acquisition, rows):
                 raise ValueError(f"Image {index + 1}: {key} must be a number or blank.") from None
             if not np.isfinite(value):
                 raise ValueError(f"Image {index + 1}: {key} must be finite.")
-            if (
-                key in ("EchoTime", "InversionTime", "RepetitionTime", "BValue", "Time")
-                and value < 0
-            ):
+            if key in PARAMETERS and key != "FlipAngle" and value < 0:
                 raise ValueError(f"Image {index + 1}: {key} cannot be negative.")
+            if key == "TemporalPosition" and not value.is_integer():
+                raise ValueError(f"Image {index + 1}: temporal position must be an integer.")
             if key == "FlipAngle" and not 0 <= value <= 360:
                 raise ValueError(
                     f"Image {index + 1}: flip angle must be between 0 and 360 degrees."
