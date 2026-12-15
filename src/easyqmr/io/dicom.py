@@ -17,6 +17,26 @@ from easyqmr.core.acquisition import Acquisition
 from .series import EchoSeries
 
 ENHANCED_MR = (EnhancedMRImageStorage, LegacyConvertedEnhancedMRImageStorage)
+DICOM_PARAMETERS = {
+    "EchoTime": "EchoTime",
+    "InversionTime": "InversionTime",
+    "TriggerTime": "TriggerTime",
+    "RepetitionTime": "RepetitionTime",
+    "FlipAngle": "FlipAngle",
+    "BValue": "DiffusionBValue",
+    "TemporalPosition": "TemporalPositionIndex",
+}
+COMPONENT_MARKERS = {
+    "M": "MAGNITUDE",
+    "MAGNITUDE": "MAGNITUDE",
+    "P": "PHASE",
+    "PHASE": "PHASE",
+    "PHASE MAP": "PHASE",
+    "R": "REAL",
+    "REAL": "REAL",
+    "I": "IMAGINARY",
+    "IMAGINARY": "IMAGINARY",
+}
 
 
 def load_dicom(directory: str | Path) -> EchoSeries:
@@ -24,15 +44,31 @@ def load_dicom(directory: str | Path) -> EchoSeries:
 
 
 def load_dicom_acquisition(directory: str | Path) -> Acquisition:
-    return _assemble_acquisition(_read_records(directory))
+    groups = _group_frames(directory)
+    if len(groups) != 1:
+        raise ValueError("Select one DICOM series and image component; mixed series are rejected.")
+    key, frames = next(iter(groups.items()))
+    return _assemble_acquisition(frames, key[-1])
 
 
 def load_dicom_acquisitions(directory: str | Path) -> list[Acquisition]:
+    groups = _group_frames(directory)
+    return [_assemble_acquisition(frames, key[-1]) for key, frames in groups.items()]
+
+
+def _group_frames(directory):
     groups = {}
+    instances = set()
     for path, ds in _read_records(directory):
         key = (str(ds.StudyInstanceUID), str(ds.SeriesInstanceUID), str(ds.FrameOfReferenceUID))
-        groups.setdefault(key, []).append((path, ds))
-    return [_assemble_acquisition(records) for records in groups.values()]
+        if ds.SOPInstanceUID in instances:
+            raise ValueError("Duplicate DICOM SOP instances found.")
+        instances.add(ds.SOPInstanceUID)
+        frames = enumerate(_enhanced_frames(ds)) if ds.SOPClassUID in ENHANCED_MR else [(None, ds)]
+        for index, frame in frames:
+            component = _image_component(frame)
+            groups.setdefault((*key, component), []).append((path, frame, ds, index))
+    return groups
 
 
 def _read_records(directory):
@@ -65,29 +101,33 @@ def _read_records(directory):
         if sop_class == MRImageStorage:
             if int(getattr(ds, "NumberOfFrames", 1)) != 1:
                 raise ValueError("Classic MR DICOM files must be single-frame.")
-            _validate_image_type(
-                ds.get("ImageType", []), ds.get("ComplexImageComponent", "MAGNITUDE")
-            )
             required += (
-                "EchoTime",
                 "ImagePositionPatient",
                 "ImageOrientationPatient",
                 "PixelSpacing",
             )
         if any(not hasattr(ds, key) for key in required):
-            raise ValueError("DICOM is missing required series, echo or geometry metadata.")
+            raise ValueError("DICOM is missing required series or geometry metadata.")
         records.append((path, ds))
     if not records:
         raise ValueError("No MR DICOM images found.")
     return records
 
 
-def _validate_image_type(image_type, component):
+def _image_component(frame):
+    image_type = frame.get("ImageType") or ()
+    if isinstance(image_type, str):
+        image_type = (image_type,)
     image_type = {str(value).upper() for value in image_type}
-    if str(component).upper() != "MAGNITUDE" or image_type & {"P", "PHASE", "REAL", "IMAGINARY"}:
-        raise ValueError("T2 fitting requires magnitude images.")
     if "MOSAIC" in image_type:
         raise ValueError("DICOM mosaics require explicit conversion before import.")
+    components = {COMPONENT_MARKERS[value] for value in image_type if value in COMPONENT_MARKERS}
+    component = str(frame.get("ComplexImageComponent") or "").upper()
+    if component:
+        components.add(COMPONENT_MARKERS.get(component, component))
+    if len(components) > 1 or components.difference(COMPONENT_MARKERS.values()):
+        raise ValueError("DICOM image component metadata is ambiguous or unsupported.")
+    return next(iter(components), "MAGNITUDE")
 
 
 def _enhanced_frames(ds):
@@ -102,6 +142,7 @@ def _enhanced_frames(ds):
         "PlaneOrientationSequence": ("ImageOrientationPatient",),
         "PixelMeasuresSequence": ("PixelSpacing", "SliceThickness", "SpacingBetweenSlices"),
         "MRTimingAndRelatedParametersSequence": ("RepetitionTime", "FlipAngle"),
+        "MRModifierSequence": ("InversionTimes",),
         "PixelValueTransformationSequence": ("RescaleSlope", "RescaleIntercept"),
         "FrameContentSequence": ("StackID", "TemporalPositionIndex"),
         "MRDiffusionSequence": (
@@ -134,11 +175,19 @@ def _enhanced_frames(ds):
         time = group(frame_groups, "MREchoSequence").get("EffectiveEchoTime", ds.get("EchoTime"))
         if time not in (None, ""):
             frame.EchoTime = time
+        inversion = frame.get("InversionTimes", ds.get("InversionTime"))
+        if inversion not in (None, ""):
+            if not np.isscalar(inversion):
+                raise ValueError("Enhanced MR requires one inversion time per frame.")
+            frame.InversionTime = inversion
+        trigger = ds.get("TriggerTime")
+        if trigger not in (None, ""):
+            frame.TriggerTime = trigger
         image_type = group(frame_groups, "MRImageFrameTypeSequence")
-        _validate_image_type(
-            image_type.get("FrameType", ds.get("ImageType", [])),
-            image_type.get("ComplexImageComponent", ds.get("ComplexImageComponent", "MAGNITUDE")),
-        )
+        frame.ImageType = image_type.get("FrameType", ds.get("ImageType", []))
+        component = image_type.get("ComplexImageComponent", ds.get("ComplexImageComponent"))
+        if component:
+            frame.ComplexImageComponent = component
         name = "RealWorldValueMappingSequence"
         mappings = [item[name].value for item in (ds, shared, frame_groups) if name in item]
         if len(mappings) > 1:
@@ -196,24 +245,11 @@ def _linear_real_world_scaling(frame, source, pixels):
     return slope, intercept
 
 
-def _assemble_acquisition(records):
-    for key in ("StudyInstanceUID", "SeriesInstanceUID", "FrameOfReferenceUID"):
-        if len({str(getattr(ds, key)) for _, ds in records}) != 1:
-            raise ValueError(
-                "Select one study, series and frame of reference; mixed series are rejected."
-            )
-    if len({str(ds.SOPInstanceUID) for _, ds in records}) != len(records):
-        raise ValueError("Duplicate SOP instances found.")
-
-    frames = []
-    for _, ds in records:
-        if ds.SOPClassUID in ENHANCED_MR:
-            frames.extend((frame, ds, index) for index, frame in enumerate(_enhanced_frames(ds)))
-        else:
-            frames.append((ds, ds, None))
-    for key in ("StackID", "TemporalPositionIndex"):
-        if len({frame.get(key) for frame, _, index in frames if index is not None}) > 1:
-            raise ValueError("Enhanced MR requires one spatial stack and one temporal position.")
+def _assemble_acquisition(items, component):
+    records = {path: ds for path, _, ds, _ in items}
+    frames = [(frame, ds, index) for _, frame, ds, index in items]
+    if len({frame.get("StackID") for frame, _, index in frames if index is not None}) > 1:
+        raise ValueError("Enhanced MR requires one spatial stack per image set.")
 
     reference = frames[0][0]
     orientation = np.asarray(reference.ImageOrientationPatient, dtype=float)
@@ -231,8 +267,13 @@ def _assemble_acquisition(records):
         raise ValueError("DICOM orientation/spacing must define orthogonal unit directions.")
     normal = np.cross(orientation[:3], orientation[3:])
     columns = {}
-    for parameter, tag in (("EchoTime", "EchoTime"), ("BValue", "DiffusionBValue")):
-        values = [frame.get(tag) for frame, _, _ in frames]
+    for parameter, tag in DICOM_PARAMETERS.items():
+        if parameter == "TemporalPosition":
+            values = [
+                frame.get(tag, frame.get("TemporalPositionIdentifier")) for frame, _, _ in frames
+            ]
+        else:
+            values = [frame.get(tag) for frame, _, _ in frames]
         if all(value in (None, "") for value in values):
             continue
         if any(value in (None, "") for value in values):
@@ -240,9 +281,11 @@ def _assemble_acquisition(records):
         values = [float(value) for value in values]
         if not all(np.isfinite(value) and value >= 0 for value in values):
             raise ValueError(f"DICOM {tag} must be finite and nonnegative.")
+        if parameter in ("RepetitionTime", "FlipAngle") and np.allclose(
+            values, values[0], atol=1e-3
+        ):
+            values = [values[0]] * len(values)
         columns[parameter] = values
-    if len(set(columns.get("EchoTime", ()))) > 1 and len(set(columns.get("BValue", ()))) > 1:
-        raise ValueError("DICOM import requires one echo time when diffusion b-values vary.")
     frame_parameters = list(zip(*columns.values(), strict=True)) if columns else [()] * len(frames)
     observations = sorted(set(frame_parameters))
     observation_indices = {values: index for index, values in enumerate(observations)}
@@ -252,18 +295,11 @@ def _assemble_acquisition(records):
     cells = {}
     for (ds, source, frame_index), values in zip(frames, frame_parameters, strict=True):
         if (int(ds.Rows), int(ds.Columns)) != (int(reference.Rows), int(reference.Columns)):
-            raise ValueError("All echoes must have the same matrix dimensions.")
+            raise ValueError("All DICOM observations must have the same matrix dimensions.")
         if not np.allclose(ds.ImageOrientationPatient, orientation, atol=1e-5) or not np.allclose(
             ds.PixelSpacing, spacing, atol=1e-5
         ):
-            raise ValueError("All echoes must share orientation and spacing.")
-        for key in ("RepetitionTime", "FlipAngle"):
-            if hasattr(ds, key) != hasattr(reference, key):
-                raise ValueError("Acquisition metadata must be consistent across echoes.")
-            if hasattr(ds, key) and not np.isclose(
-                float(getattr(ds, key)), float(getattr(reference, key)), atol=1e-3
-            ):
-                raise ValueError("TR and flip angle must remain constant across echoes.")
+            raise ValueError("All DICOM observations must share orientation and spacing.")
         position = np.asarray(ds.ImagePositionPatient, dtype=float)
         if position.shape != (3,) or not np.all(np.isfinite(position)):
             raise ValueError("DICOM position must contain three finite coordinates.")
@@ -272,7 +308,7 @@ def _assemble_acquisition(records):
         if matches:
             slice_index = matches[0]
             if not np.allclose(position, positions[slice_index], atol=1e-3):
-                raise ValueError("Echoes at the same slice must share the same position.")
+                raise ValueError("Observations at the same slice must share the same position.")
         else:
             slice_index = len(positions)
             positions.append(position)
@@ -285,7 +321,10 @@ def _assemble_acquisition(records):
                 )
         key = (slice_index, observation)
         if key in cells:
-            raise ValueError("Duplicate DICOM slice/observation; averaging must be explicit.")
+            raise ValueError(
+                "Duplicate DICOM slice/observation for the recorded acquisition parameters. "
+                "Repeated images require explicit timing or ordering."
+            )
         cells[key] = ds, source, frame_index
     if len(cells) != len(positions) * len(observations):
         raise ValueError("Every slice must contain the same complete set of DICOM observations.")
@@ -361,24 +400,21 @@ def _assemble_acquisition(records):
         parameter: [values[index] for values in observations]
         for index, parameter in enumerate(columns)
     }
-    for key in ("RepetitionTime", "FlipAngle"):
-        if hasattr(reference, key):
-            parameters[key] = np.repeat(float(getattr(reference, key)), len(observations))
-    header = pydicom.dcmread(records[0][0], stop_before_pixels=True).to_json_dict()
-    source = records[0][1]
+    path, source = next(iter(records.items()))
+    header = pydicom.dcmread(path, stop_before_pixels=True).to_json_dict()
     metadata = {
         "SeriesDescription": str(getattr(source, "SeriesDescription", "DICOM series")),
         "StudyInstanceUID": str(source.StudyInstanceUID),
         "SeriesInstanceUID": str(source.SeriesInstanceUID),
         "FrameOfReferenceUID": str(source.FrameOfReferenceUID),
+        "ComplexImageComponent": component,
         "DICOMReferenceHeader": header,
         **({"DICOMIntensityScaling": "RealWorldValueMapping"} if uses_real_world else {}),
         "DICOMFrames": [
             {
                 "SOPInstanceUID": str(parent.SOPInstanceUID),
                 **({"FrameNumber": index + 1} if index is not None else {}),
-                **({"EchoTime": float(ds.EchoTime)} if "EchoTime" in ds else {}),
-                **({"BValue": float(ds.DiffusionBValue)} if "BValue" in columns else {}),
+                **dict(zip(columns, values, strict=True)),
                 **(
                     {"RealWorldValueMapping": ds.RealWorldValueMappingSequence[0].to_json_dict()}
                     if uses_real_world
@@ -388,9 +424,12 @@ def _assemble_acquisition(records):
                 "RescaleSlope": float(getattr(ds, "RescaleSlope", 1)),
                 "RescaleIntercept": float(getattr(ds, "RescaleIntercept", 0)),
             }
-            for ds, parent, index in frames
+            for (ds, parent, index), values in zip(frames, frame_parameters, strict=True)
         ],
     }
-    return Acquisition(
-        data, affine_ras, parameters, metadata, tuple(path for path, _ in records), "DICOM"
-    )
+    if uses_real_world:
+        units = reference.RealWorldValueMappingSequence[0].get("MeasurementUnitsCodeSequence", [])
+        if units and units[0].get("CodeValue"):
+            metadata["DICOMIntensityUnit"] = str(units[0].CodeValue)
+    data.setflags(write=False)
+    return Acquisition(data, affine_ras, parameters, metadata, tuple(records), "DICOM")

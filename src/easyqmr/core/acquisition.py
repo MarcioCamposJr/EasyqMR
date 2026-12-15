@@ -109,6 +109,8 @@ class Acquisition:
     def echo_series(self):
         from easyqmr.io.series import EchoSeries
 
+        if self.metadata.get("ComplexImageComponent", "MAGNITUDE") != "MAGNITUDE":
+            raise ValueError("T2/T2* fitting requires magnitude images.")
         times = self.parameters.get("EchoTime")
         if times is None:
             raise ValueError("T2 fitting requires explicit echo times in milliseconds.")

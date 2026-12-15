@@ -121,7 +121,12 @@ def validate_combination(acquisitions, labels=None):
     if len(labels) != len(acquisitions):
         raise ValueError("Every dataset needs a label.")
     first = acquisitions[0]
-    for key in ("StudyInstanceUID", "FrameOfReferenceUID"):
+    components = {item.metadata.get("ComplexImageComponent", "MAGNITUDE") for item in acquisitions}
+    if len(components) > 1:
+        raise ValueError(
+            "Image components such as magnitude and phase must be imported separately."
+        )
+    for key in ("StudyInstanceUID", "FrameOfReferenceUID", "DICOMIntensityUnit"):
         values = {item.metadata[key] for item in acquisitions if item.metadata.get(key)}
         if len(values) > 1:
             raise ValueError(f"DICOM images with different {key} values cannot be combined.")
@@ -166,7 +171,12 @@ def combine_acquisitions(acquisitions, labels=None, order=None):
             for i, j in order
         ],
     }
-    for key in ("StudyInstanceUID", "FrameOfReferenceUID"):
+    for key in (
+        "StudyInstanceUID",
+        "FrameOfReferenceUID",
+        "ComplexImageComponent",
+        "DICOMIntensityUnit",
+    ):
         values = {item.metadata[key] for item in acquisitions if item.metadata.get(key)}
         if len(values) == 1:
             metadata[key] = values.pop()

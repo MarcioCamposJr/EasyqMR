@@ -64,6 +64,74 @@ def test_dicom_geometry_scaling_and_t2(dicom_directory):
     assert "PRIVATE" not in str(result.report)
 
 
+def test_dicom_import_separates_magnitude_and_phase_in_the_same_series(dicom_directory):
+    from easyqmr.application.acquisitions import validate_combination
+
+    for path in list(dicom_directory.glob("*.dcm")):
+        ds = pydicom.dcmread(path)
+        ds.ImageType = ["ORIGINAL", "PRIMARY", "PHASE MAP", "P"]
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+        ds.RescaleIntercept = -12000
+        ds.RescaleSlope = 1
+        ds.save_as(path.with_name(f"phase-{path.name}"), enforce_file_format=True)
+
+    acquisitions = load_dicom_acquisitions(dicom_directory)
+    components = {item.metadata["ComplexImageComponent"]: item for item in acquisitions}
+    assert set(components) == {"MAGNITUDE", "PHASE"}
+    assert all(item.data.shape == (5, 4, 2, 4) for item in acquisitions)
+    np.testing.assert_array_equal(components["PHASE"].data, components["MAGNITUDE"].data - 12000)
+    components["MAGNITUDE"].echo_series()
+    with pytest.raises(ValueError, match="requires magnitude"):
+        components["PHASE"].echo_series()
+    with pytest.raises(ValueError, match="imported separately"):
+        validate_combination(acquisitions)
+
+
+@pytest.mark.parametrize(
+    ("tag", "parameter"),
+    [
+        ("InversionTime", "InversionTime"),
+        ("TriggerTime", "TriggerTime"),
+        ("RepetitionTime", "RepetitionTime"),
+        ("FlipAngle", "FlipAngle"),
+        ("TemporalPositionIdentifier", "TemporalPosition"),
+    ],
+)
+def test_dicom_import_groups_by_recorded_protocol_axis(dicom_directory, tag, parameter):
+    for path in dicom_directory.glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        value = int(ds.EchoTime)
+        if tag == "InversionTime":
+            del ds.EchoTime
+        else:
+            ds.EchoTime = 10
+        setattr(ds, tag, value)
+        ds.save_as(path, enforce_file_format=True)
+
+    acquisition = load_dicom_acquisition(dicom_directory)
+    np.testing.assert_array_equal(acquisition.parameters[parameter], [10, 30, 60, 90])
+    for position in range(2):
+        for observation, value in enumerate((10, 30, 60, 90)):
+            ds = pydicom.dcmread(dicom_directory / f"slice{position}-te{value}.dcm")
+            np.testing.assert_array_equal(
+                acquisition.data[:, :, position, observation], ds.pixel_array.T
+            )
+    if tag == "TriggerTime":
+        assert "InversionTime" not in acquisition.parameters
+
+
+def test_multiple_varying_parameters_can_be_imported_without_enabling_echo_fitting(dicom_directory):
+    for path in dicom_directory.glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        ds.DiffusionBValue = 10 * float(ds.EchoTime)
+        ds.save_as(path, enforce_file_format=True)
+    acquisition = load_dicom_acquisition(dicom_directory)
+    np.testing.assert_array_equal(acquisition.parameters["EchoTime"], [10, 30, 60, 90])
+    np.testing.assert_array_equal(acquisition.parameters["BValue"], [100, 300, 600, 900])
+    with pytest.raises(ValueError, match="constant b-value"):
+        acquisition.echo_series()
+
+
 @pytest.fixture
 def philips_diffusion(dicom_directory):
     for path in dicom_directory.glob("*.dcm"):
@@ -93,7 +161,7 @@ def test_philips_diffusion_maps_stored_pixels_and_sorts_by_b_value(philips_diffu
             acquisition.data[:, :, position, observation], ds.pixel_array.T * 9.85
         )
     assert acquisition.metadata["DICOMIntensityScaling"] == "RealWorldValueMapping"
-    with pytest.raises(ValueError, match="distinct"):
+    with pytest.raises(ValueError, match="constant b-value"):
         acquisition.echo_series()
 
 
@@ -232,6 +300,25 @@ def test_enhanced_mr_real_world_scaling_is_applied_to_stored_pixels(enhanced_mr)
         np.testing.assert_array_equal(acquisition.data[:, :, z, e], ds.pixel_array[i].T * 2 + 7)
 
 
+def test_enhanced_mr_keeps_inversion_times_and_temporal_positions(enhanced_mr):
+    ds = pydicom.dcmread(enhanced_mr)
+    inversion_times = {10: 100, 30: 200, 60: 300, 90: 400}
+    for frame in ds.PerFrameFunctionalGroupsSequence:
+        inversion = inversion_times[frame.MREchoSequence[0].EffectiveEchoTime]
+        del frame.MREchoSequence
+        modifier = Dataset()
+        modifier.InversionTimes = inversion
+        frame.MRModifierSequence = [modifier]
+        frame.FrameContentSequence[0].TemporalPositionIndex = inversion // 100
+    ds.save_as(enhanced_mr, enforce_file_format=True)
+
+    acquisition = load_dicom_acquisition(enhanced_mr.parent)
+    assert acquisition.observation_count == 4
+    np.testing.assert_array_equal(acquisition.parameters["InversionTime"], [100, 200, 300, 400])
+    np.testing.assert_array_equal(acquisition.parameters["TemporalPosition"], [1, 2, 3, 4])
+    assert "EchoTime" not in acquisition.parameters
+
+
 @pytest.mark.parametrize("slice_count", [1, 2])
 def test_enhanced_mr_without_echo_metadata_imports_one_anatomical_volume(enhanced_mr, slice_count):
     ds = pydicom.dcmread(enhanced_mr)
@@ -306,9 +393,9 @@ def test_dicom_import_uses_folder_selection_and_reviews_echo_times(
     [
         ({"SeriesInstanceUID": generate_uid()}, "mixed series"),
         ({"ImageOrientationPatient": [0, 1, 0, 1, 0, 0]}, "orientation"),
-        ({"RepetitionTime": 4000}, "TR"),
+        ({"RepetitionTime": 4000}, "complete set"),
         ({"NumberOfFrames": 2}, "single-frame"),
-        ({"ImageType": ["ORIGINAL", "PRIMARY", "P"]}, "magnitude"),
+        ({"ImageType": ["ORIGINAL", "PRIMARY", "P"]}, "image component"),
     ],
 )
 def test_rejects_incompatible_dicom(dicom_directory, change, match):

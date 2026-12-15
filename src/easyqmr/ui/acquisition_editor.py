@@ -315,7 +315,13 @@ class AcquisitionEditor(QDialog):
         self._current = (dataset, observation)
         acquisition = self.acquisitions[dataset]
         self.image_title.setText(f"{self.labels[dataset]} · image {observation + 1}")
-        self.image_info.setText(f"{acquisition.source_format} · {geometry_summary(acquisition)}")
+        component = acquisition.metadata.get("ComplexImageComponent")
+        source = (
+            f"{acquisition.source_format} · {component.title()}"
+            if component
+            else acquisition.source_format
+        )
+        self.image_info.setText(f"{source} · {geometry_summary(acquisition)}")
         row = self.drafts[dataset][observation]
         for key, field in self.fields.items():
             value = row.get(key, "")

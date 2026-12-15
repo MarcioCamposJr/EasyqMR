@@ -412,11 +412,19 @@ class MainWindow(QMainWindow):
             return
         path = QFileDialog.getExistingDirectory(self, "Select a folder containing DICOM MR series")
         if path:
+
+            def read_series(progress, cancelled):
+                items = []
+                for acquisition in load_dicom_acquisitions(path):
+                    name = acquisition.metadata.get("SeriesDescription") or "DICOM series"
+                    component = acquisition.metadata["ComplexImageComponent"]
+                    if component != "MAGNITUDE":
+                        name += f" · {component.title()}"
+                    items.append((name, acquisition))
+                return items
+
             self._start_task(
-                lambda progress, cancelled: [
-                    (item.metadata.get("SeriesDescription") or "DICOM series", item)
-                    for item in load_dicom_acquisitions(path)
-                ],
+                read_series,
                 self._review_import_when_idle,
                 "Reading DICOM series and checking their geometry…",
             )
@@ -752,6 +760,11 @@ class MainWindow(QMainWindow):
         source = volume[:, :, self.cursor_ijk[2]]
         finite = source[np.isfinite(source)]
         maximum = max(float(np.percentile(finite, 99)), 1e-10) if finite.size else 1
+        signed = acquisition.metadata.get("ComplexImageComponent", "MAGNITUDE") != "MAGNITUDE"
+        minimum = min(0.0, float(np.percentile(finite, 1))) if signed and finite.size else 0.0
+        units = (
+            acquisition.metadata.get("DICOMIntensityUnit", "Intensity") if signed else "Intensity"
+        )
         mask_node = self.workspace.project.versions.get(
             (self.workspace.mask_id, self.workspace.mask_revision)
         )
@@ -767,7 +780,7 @@ class MainWindow(QMainWindow):
             remaining = [value for value in range(3) if value != axis]
             crosshair = tuple(self.cursor_ijk[value] for value in remaining)
             title = "Source"
-            limits = (0, maximum)
+            limits = (minimum, maximum)
             preview = self.project_actions.preview_for_plane(axis, position, observation)
             preparation = self.preparation_actions.display_plane(plane, axis, position)
             if preparation is not None:
@@ -781,7 +794,7 @@ class MainWindow(QMainWindow):
                 limits=limits,
                 units="Display comparison"
                 if preparation is not None and preparation[1] is not None
-                else "Intensity",
+                else units,
                 selected=crosshair,
                 mask=mask,
                 mask_color=mask_color,
