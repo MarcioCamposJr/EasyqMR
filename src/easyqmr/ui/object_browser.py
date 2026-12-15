@@ -177,7 +177,8 @@ class ObjectBrowser(QTreeWidget):
             self._page = next((i for i, page in enumerate(pages) if anchor in page), self._page)
         self._page = max(0, min(self._page + step, len(pages) - 1))
         for item in items:
-            item.setHidden(item not in pages[self._page])
+            # Qt removes the disclosure arrow when all children are explicitly hidden.
+            item.setHidden(item in heights and item not in pages[self._page])
         self.verticalScrollBar().setValue(0)
         self.previous_page.setEnabled(self._page > 0)
         self.next_page.setEnabled(self._page < len(pages) - 1)

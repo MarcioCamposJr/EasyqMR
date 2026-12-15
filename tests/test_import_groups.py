@@ -84,6 +84,32 @@ def test_existing_flat_images_can_be_organized_from_the_current_selection(
     assert all(window.workspace.project.get(key).revision == 1 for key in browser.object_ids())
 
 
+def test_inputs_can_reopen_collapsed_image_sets(desktop_window, qt_app, series):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    project = Project()
+    acquisitions = [Acquisition(series.data[..., i], series.affine) for i in range(2)]
+    import_acquisitions(project, acquisitions, ["Echo 1", "Echo 2"], combine=True, name="Echoes")
+    window = desktop_window
+    window.project_actions.adopt(project)
+    window.show()
+    qt_app.processEvents()
+    browser = window.view.input_browser
+    group = browser.topLevelItem(0).child(0)
+    row = browser.visualItemRect(group)
+    arrow = QPoint(row.left() - browser.indentation() // 2, row.center().y())
+    QTest.mouseClick(browser.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+    qt_app.processEvents()
+    assert not group.isExpanded()
+    assert browser.visualItemRect(group.child(0)).isEmpty()
+
+    QTest.mouseClick(browser.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+    qt_app.processEvents()
+    assert group.isExpanded()
+    assert not browser.visualItemRect(group.child(0)).isEmpty()
+
+
 def test_compatible_multi_file_import_defaults_to_one_image_set(qt_app, series):
     from PySide6.QtWidgets import QLabel, QSplitter
 
