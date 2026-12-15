@@ -84,16 +84,33 @@ def test_existing_flat_images_can_be_organized_from_the_current_selection(
     assert all(window.workspace.project.get(key).revision == 1 for key in browser.object_ids())
 
 
-def test_compatible_multi_file_import_defaults_to_a_named_group(qt_app, series):
+def test_compatible_multi_file_import_defaults_to_one_image_set(qt_app, series):
+    from PySide6.QtWidgets import QLabel, QSplitter
+
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
-    acquisitions = [Acquisition(series.data[..., i], series.affine) for i in range(2)]
+    acquisition = Acquisition.from_echo_series(series)
     dialog = AcquisitionEditor(
-        acquisitions, ["training05_01_t2.nii.gz", "training05_02_t2.nii.gz"], mode="import"
+        [acquisition, acquisition],
+        ["training05_01_t2.nii.gz", "training05_02_t2.nii.gz"],
+        mode="import",
     )
+    dialog.show()
+    qt_app.processEvents()
+    assert dialog.combine
+    assert dialog.name_label.text() == "Image set name"
+    assert dialog.name_edit.text() == "training05"
+    assert isinstance(dialog.layout().itemAt(0).widget(), QSplitter)
+    images = dialog.image_list
+    labels = {label.text(): label for label in images.parentWidget().findChildren(QLabel)}
+    heading = labels["IMAGES / OBSERVATION ORDER"]
+    count = labels[f"{2 * acquisition.observation_count} images"]
+    assert dialog.name_row.y() < heading.y() < images.y() < count.y()
+    assert count.geometry().right() == images.geometry().right()
+    assert count.y() < dialog.combine_check.y() < dialog.up_button.y()
+    dialog.combine_check.click()
     assert not dialog.combine
     assert dialog.name_label.text() == "Import group name"
-    assert dialog.name_edit.text() == "training05"
     dialog.close()
 
 

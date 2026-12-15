@@ -229,11 +229,11 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", select_files)
 
     def review(dialog):
-        assert dialog.mode == "import" and not dialog.combine
+        assert dialog.mode == "import" and dialog.combine
         assert dialog.observation_order == [(0, 0), (1, 0)]
         assert not dialog.combine_check.isHidden()
         assert dialog.combine_check.isEnabled()
-        if combine:
+        if not combine:
             dialog.combine_check.click()
         for index, echo_time in enumerate(series.echo_times_ms[:2]):
             dialog.image_list.setCurrentRow(index)

@@ -62,48 +62,55 @@ class AcquisitionEditor(QDialog):
         self.setMinimumSize(880, 640)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
-        title = QLabel(self.windowTitle())
-        title.setObjectName("effectTitle")
-        layout.addWidget(title)
         count = sum(item.observation_count for item in acquisitions)
-        description = QLabel(
-            f"{len(acquisitions)} dataset(s) · {count} images · "
-            "Select an image on the left to review its acquisition parameters."
-        )
-        description.setWordWrap(True)
-        layout.addWidget(description)
-        self.combine_check = QCheckBox(
-            "Import as one image set · ROIs are shared across all images"
-        )
+        if mode != "import":
+            title = QLabel(self.windowTitle())
+            title.setObjectName("effectTitle")
+            layout.addWidget(title)
+            description = QLabel(
+                f"{len(acquisitions)} dataset(s) · {count} images · "
+                "Select an image on the left to review its acquisition parameters."
+            )
+            description.setWordWrap(True)
+            layout.addWidget(description)
+        multi_import = mode == "import" and len(acquisitions) > 1
+        self.combine_check = QCheckBox("Import as one dataset")
         self._combination_error = ""
         if mode != "edit" and len(acquisitions) > 1:
             try:
                 validate_combination(acquisitions, labels)
             except ValueError as error:
                 self._combination_error = str(error)
-        self.combine_check.setChecked(mode == "combine")
-        self.combine_check.setVisible(mode == "import" and len(acquisitions) > 1)
+        self.combine_check.setChecked(
+            mode == "combine" or (multi_import and not self._combination_error)
+        )
+        self.combine_check.setVisible(multi_import)
         self.combine_check.setEnabled(not self._combination_error)
-        self.combine_check.setToolTip(self._combination_error)
-        layout.addWidget(self.combine_check)
+        self.combine_check.setToolTip(
+            self._combination_error or "ROIs are shared across all images."
+        )
         self.compatibility_label = QLabel(self._combination_error)
         self.compatibility_label.setTextFormat(Qt.TextFormat.PlainText)
         self.compatibility_label.setWordWrap(True)
         self.compatibility_label.setVisible(bool(self._combination_error))
-        layout.addWidget(self.compatibility_label)
+        if mode != "import":
+            layout.addWidget(self.compatibility_label)
         self.name_row = QWidget()
         name_layout = QFormLayout(self.name_row)
         name_layout.setContentsMargins(0, 0, 0, 0)
         self.name_edit = QLineEdit(suggest_group_name(labels))
         name_layout.addRow("Image set name", self.name_edit)
         self.name_label = name_layout.labelForField(self.name_edit)
-        layout.addWidget(self.name_row)
+        if mode != "import":
+            layout.addWidget(self.name_row)
         self.combine_check.toggled.connect(self._update_mode)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 12, 0)
+        if mode == "import":
+            left_layout.addWidget(self.name_row)
         left_layout.addWidget(QLabel("IMAGES / OBSERVATION ORDER"))
         self.image_list = QListWidget()
         self.image_list.setMinimumWidth(290)
@@ -127,6 +134,11 @@ class AcquisitionEditor(QDialog):
                 self.image_list.addItem(item)
         self.image_list.currentItemChanged.connect(self._select_image)
         left_layout.addWidget(self.image_list, 1)
+        if mode == "import":
+            image_count = QLabel(f"{count} {'image' if count == 1 else 'images'}")
+            image_count.setObjectName("muted")
+            left_layout.addWidget(image_count, alignment=Qt.AlignmentFlag.AlignRight)
+        left_layout.addWidget(self.combine_check)
         order_controls = QHBoxLayout()
         self.up_button = QPushButton("Move up")
         self.down_button = QPushButton("Move down")
@@ -150,6 +162,8 @@ class AcquisitionEditor(QDialog):
         self.image_info.setWordWrap(True)
         self.image_info.setObjectName("muted")
         right_layout.addWidget(self.image_info)
+        if mode == "import":
+            right_layout.addWidget(self.compatibility_label)
         self.tabs = QTabWidget()
         self.fields = {}
         for technique, parameters in TECHNIQUES.items():
@@ -212,7 +226,7 @@ class AcquisitionEditor(QDialog):
         self.prepare_button = self.buttons.addButton(
             "Import and prepare…", QDialogButtonBox.ButtonRole.ActionRole
         )
-        self.prepare_button.setVisible(mode == "import" and len(acquisitions) > 1)
+        self.prepare_button.setVisible(multi_import)
         self.prepare_button.setToolTip(
             "Import the images separately and open Alignment to prepare a shared image set"
         )
