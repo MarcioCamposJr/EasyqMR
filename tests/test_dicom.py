@@ -65,6 +65,71 @@ def test_dicom_geometry_scaling_and_t2(dicom_directory):
 
 
 @pytest.fixture
+def philips_diffusion(dicom_directory):
+    for path in dicom_directory.glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        ds.Manufacturer = "Philips Medical Systems"
+        ds.DiffusionBValue = {10: 0, 30: 50, 60: 500, 90: 1500}[float(ds.EchoTime)]
+        ds.DiffusionGradientOrientation = [0, 0, 0]
+        ds.EchoTime = 104.578
+        mapping = Dataset()
+        mapping.RealWorldValueSlope = 9.85
+        mapping.RealWorldValueIntercept = 0
+        ds.RealWorldValueMappingSequence = [mapping]
+        ds.save_as(path, enforce_file_format=True)
+    return dicom_directory
+
+
+def test_philips_diffusion_maps_stored_pixels_and_sorts_by_b_value(philips_diffusion):
+    acquisition = load_dicom_acquisition(philips_diffusion)
+    assert acquisition.data.shape == (5, 4, 2, 4)
+    np.testing.assert_array_equal(acquisition.parameters["BValue"], [0, 50, 500, 1500])
+    np.testing.assert_array_equal(acquisition.parameters["EchoTime"], [104.578] * 4)
+    for path in philips_diffusion.glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        position = int(ds.ImagePositionPatient[2] > 30)
+        observation = [0, 50, 500, 1500].index(ds.DiffusionBValue)
+        np.testing.assert_array_equal(
+            acquisition.data[:, :, position, observation], ds.pixel_array.T * 9.85
+        )
+    assert acquisition.metadata["DICOMIntensityScaling"] == "RealWorldValueMapping"
+    with pytest.raises(ValueError, match="distinct"):
+        acquisition.echo_series()
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ("duplicate", "Duplicate DICOM slice"),
+        ("direction", "direction must match"),
+        ("multiple mappings", "one linear real-world"),
+        ("outside range", "outside the real-world mapping range"),
+    ],
+)
+def test_rejects_ambiguous_diffusion_or_out_of_range_scaling(philips_diffusion, change, match):
+    path = philips_diffusion / "slice1-te90.dcm"
+    ds = pydicom.dcmread(path)
+    mapping = ds.RealWorldValueMappingSequence[0]
+    if change == "duplicate":
+        ds.DiffusionBValue = 500
+    elif change == "direction":
+        ds.DiffusionGradientOrientation = [1, 0, 0]
+    elif change == "multiple mappings":
+        ds.RealWorldValueMappingSequence.append(mapping)
+    else:
+        mapping.add_new(0x00409216, "US", 0)  # RealWorldValueFirstValueMapped
+        mapping.add_new(0x00409211, "US", 1)  # RealWorldValueLastValueMapped
+        code = Dataset()
+        code.CodeValue = "1"
+        code.CodingSchemeDesignator = "UCUM"
+        code.CodeMeaning = "no units"
+        mapping.MeasurementUnitsCodeSequence = [code]
+    ds.save_as(path, enforce_file_format=True)
+    with pytest.raises(ValueError, match=match):
+        load_dicom_acquisition(philips_diffusion)
+
+
+@pytest.fixture
 def enhanced_mr(dicom_directory):
     def item(**values):
         dataset = Dataset()
@@ -143,6 +208,28 @@ def test_enhanced_mr_preserves_geometry_and_per_frame_scaling(enhanced_mr, compr
         np.testing.assert_array_equal(acquisition.data[:, :, z, e], expected.T)
         assert acquisition.metadata["DICOMFrames"][i]["FrameNumber"] == i + 1
     assert "52009230" in acquisition.metadata["DICOMReferenceHeader"]
+
+
+def test_enhanced_mr_real_world_scaling_is_applied_to_stored_pixels(enhanced_mr):
+    ds = pydicom.dcmread(enhanced_mr)
+    mapping = Dataset()
+    mapping.RealWorldValueSlope = 2
+    mapping.RealWorldValueIntercept = 7
+    mapping.add_new(0x00409216, "US", 0)  # RealWorldValueFirstValueMapped
+    mapping.add_new(0x00409211, "US", 65535)  # RealWorldValueLastValueMapped
+    units = Dataset()
+    units.CodeValue = "1"
+    units.CodingSchemeDesignator = "UCUM"
+    units.CodeMeaning = "no units"
+    mapping.MeasurementUnitsCodeSequence = [units]
+    ds.SharedFunctionalGroupsSequence[0].RealWorldValueMappingSequence = [mapping]
+    ds.save_as(enhanced_mr, enforce_file_format=True)
+
+    acquisition = load_dicom_acquisition(enhanced_mr.parent)
+    for i, frame in enumerate(ds.PerFrameFunctionalGroupsSequence):
+        z = int(frame.PlanePositionSequence[0].ImagePositionPatient[2] > 30)
+        e = [10, 30, 60, 90].index(frame.MREchoSequence[0].EffectiveEchoTime)
+        np.testing.assert_array_equal(acquisition.data[:, :, z, e], ds.pixel_array[i].T * 2 + 7)
 
 
 @pytest.mark.parametrize("slice_count", [1, 2])

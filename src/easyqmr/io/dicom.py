@@ -104,6 +104,11 @@ def _enhanced_frames(ds):
         "MRTimingAndRelatedParametersSequence": ("RepetitionTime", "FlipAngle"),
         "PixelValueTransformationSequence": ("RescaleSlope", "RescaleIntercept"),
         "FrameContentSequence": ("StackID", "TemporalPositionIndex"),
+        "MRDiffusionSequence": (
+            "DiffusionBValue",
+            "DiffusionDirectionality",
+            "DiffusionGradientDirectionSequence",
+        ),
     }
 
     def group(frame_groups, name):
@@ -134,12 +139,61 @@ def _enhanced_frames(ds):
             image_type.get("FrameType", ds.get("ImageType", [])),
             image_type.get("ComplexImageComponent", ds.get("ComplexImageComponent", "MAGNITUDE")),
         )
-        if (
-            "RealWorldValueMappingSequence" in frame_groups
-            or "RealWorldValueMappingSequence" in shared
-        ):
-            raise ValueError("Nonlinear or real-world DICOM scaling requires a dedicated adapter.")
+        name = "RealWorldValueMappingSequence"
+        mappings = [item[name].value for item in (ds, shared, frame_groups) if name in item]
+        if len(mappings) > 1:
+            raise ValueError("Enhanced MR contains conflicting real-world mapping locations.")
+        if mappings:
+            frame.RealWorldValueMappingSequence = mappings[0]
         yield frame
+
+
+def _diffusion_direction(frame):
+    directions = frame.get("DiffusionGradientDirectionSequence", [])
+    if len(directions) > 1:
+        raise ValueError(
+            "Multiple DICOM diffusion gradient directions in one frame are unsupported."
+        )
+    gradient = (directions[0] if directions else frame).get("DiffusionGradientOrientation", [])
+    if len(gradient) and (len(gradient) != 3 or not np.all(np.isfinite(gradient))):
+        raise ValueError("DICOM diffusion gradient orientation must contain three finite values.")
+    return frame.get("DiffusionDirectionality"), tuple(gradient)
+
+
+def _linear_real_world_scaling(frame, source, pixels):
+    mapping = frame.RealWorldValueMappingSequence[0]
+    slope = float(mapping.get("RealWorldValueSlope", np.nan))
+    intercept = float(mapping.get("RealWorldValueIntercept", np.nan))
+    if not np.isfinite(slope) or slope <= 0 or not np.isfinite(intercept):
+        raise ValueError("DICOM real-world scaling requires a positive slope and finite intercept.")
+
+    first = mapping.get(
+        "RealWorldValueFirstValueMapped", mapping.get("DoubleFloatRealWorldValueFirstValueMapped")
+    )
+    last = mapping.get(
+        "RealWorldValueLastValueMapped", mapping.get("DoubleFloatRealWorldValueLastValueMapped")
+    )
+    units = mapping.get("MeasurementUnitsCodeSequence", [])
+    if (
+        first is None
+        and last is None
+        and not units
+        and source.SOPClassUID == MRImageStorage
+        and source.get("Manufacturer") == "Philips Medical Systems"
+        and "DiffusionBValue" in frame
+        and "RescaleSlope" not in frame
+        and "RescaleIntercept" not in frame
+        and intercept == 0
+    ):
+        # shortcut: apply unbounded Philips diffusion scaling, honor explicit ranges when present.
+        return slope, intercept
+    if first is None or last is None or not np.all(np.isfinite((first, last))) or first > last:
+        raise ValueError("DICOM real-world scaling requires a valid stored pixel range.")
+    if len(units) != 1 or not units[0].get("CodeMeaning"):
+        raise ValueError("DICOM real-world scaling requires one measurement unit code.")
+    if pixels.min() < first or pixels.max() > last:
+        raise ValueError("DICOM pixel values fall outside the real-world mapping range.")
+    return slope, intercept
 
 
 def _assemble_acquisition(records):
@@ -176,21 +230,27 @@ def _assemble_acquisition(records):
     ):
         raise ValueError("DICOM orientation/spacing must define orthogonal unit directions.")
     normal = np.cross(orientation[:3], orientation[3:])
-    times = {float(frame.EchoTime) if "EchoTime" in frame else None for frame, _, _ in frames}
-    if None in times and len(times) > 1:
-        raise ValueError(
-            "DICOM echo timing must be available for every frame or absent throughout."
-        )
-    echo_times = sorted(times) if None not in times else [None]
-    if echo_times[0] is not None and not all(
-        np.isfinite(time) and time >= 0 for time in echo_times
-    ):
-        raise ValueError("DICOM echo times must be finite and nonnegative.")
-    echo_indices = {time: index for index, time in enumerate(echo_times)}
+    columns = {}
+    for parameter, tag in (("EchoTime", "EchoTime"), ("BValue", "DiffusionBValue")):
+        values = [frame.get(tag) for frame, _, _ in frames]
+        if all(value in (None, "") for value in values):
+            continue
+        if any(value in (None, "") for value in values):
+            raise ValueError(f"DICOM {tag} must be available for every frame or absent throughout.")
+        values = [float(value) for value in values]
+        if not all(np.isfinite(value) and value >= 0 for value in values):
+            raise ValueError(f"DICOM {tag} must be finite and nonnegative.")
+        columns[parameter] = values
+    if len(set(columns.get("EchoTime", ()))) > 1 and len(set(columns.get("BValue", ()))) > 1:
+        raise ValueError("DICOM import requires one echo time when diffusion b-values vary.")
+    frame_parameters = list(zip(*columns.values(), strict=True)) if columns else [()] * len(frames)
+    observations = sorted(set(frame_parameters))
+    observation_indices = {values: index for index, values in enumerate(observations)}
+    gradients = {}
     # Position is measured along the slice normal, not SliceLocation or filename.
     positions = []
     cells = {}
-    for ds, source, frame_index in frames:
+    for (ds, source, frame_index), values in zip(frames, frame_parameters, strict=True):
         if (int(ds.Rows), int(ds.Columns)) != (int(reference.Rows), int(reference.Columns)):
             raise ValueError("All echoes must have the same matrix dimensions.")
         if not np.allclose(ds.ImageOrientationPatient, orientation, atol=1e-5) or not np.allclose(
@@ -216,13 +276,19 @@ def _assemble_acquisition(records):
         else:
             slice_index = len(positions)
             positions.append(position)
-        echo_index = echo_indices[float(ds.EchoTime) if "EchoTime" in ds else None]
-        key = (slice_index, echo_index)
+        observation = observation_indices[values]
+        if "BValue" in columns:
+            direction = _diffusion_direction(ds)
+            if gradients.setdefault(observation, direction) != direction:
+                raise ValueError(
+                    "DICOM diffusion direction must match across slices of each volume."
+                )
+        key = (slice_index, observation)
         if key in cells:
-            raise ValueError("Duplicate slice/echo combination; averaging must be explicit.")
+            raise ValueError("Duplicate DICOM slice/observation; averaging must be explicit.")
         cells[key] = ds, source, frame_index
-    if len(cells) != len(positions) * len(echo_times):
-        raise ValueError("Every slice must contain the same complete set of echo times.")
+    if len(cells) != len(positions) * len(observations):
+        raise ValueError("Every slice must contain the same complete set of DICOM observations.")
     order = np.argsort([position @ normal for position in positions])
     ordered_positions = np.array(positions)[order]
     if len(positions) > 1:
@@ -240,18 +306,23 @@ def _assemble_acquisition(records):
             raise ValueError("A single slice requires positive slice spacing/thickness.")
         slice_vector = normal * thickness
 
-    data = np.empty((int(reference.Columns), int(reference.Rows), len(positions), len(echo_times)))
+    uses_real_world = "RealWorldValueMappingSequence" in reference
+    if any(("RealWorldValueMappingSequence" in ds) != uses_real_world for ds, _, _ in frames):
+        raise ValueError("DICOM real-world scaling must be present on every image in the series.")
+    if uses_real_world and any(
+        len(ds.RealWorldValueMappingSequence) != 1
+        or "RealWorldValueLUTData" in ds.RealWorldValueMappingSequence[0]
+        for ds, _, _ in frames
+    ):
+        raise ValueError("DICOM import requires one linear real-world value mapping per image.")
+    data = np.empty(
+        (int(reference.Columns), int(reference.Rows), len(positions), len(observations))
+    )
     for z, original_index in enumerate(order):
-        for echo in range(len(echo_times)):
-            ds, source, frame_index = cells[(int(original_index), echo)]
-            if "ModalityLUTSequence" in source or "RealWorldValueMappingSequence" in source:
-                raise ValueError(
-                    "Nonlinear or real-world DICOM scaling requires a dedicated adapter."
-                )
-            slope = float(getattr(ds, "RescaleSlope", 1))
-            intercept = float(getattr(ds, "RescaleIntercept", 0))
-            if not np.isfinite(slope) or slope <= 0 or not np.isfinite(intercept):
-                raise ValueError("DICOM rescale slope must be positive and scaling must be finite.")
+        for observation in range(len(observations)):
+            ds, source, frame_index = cells[(int(original_index), observation)]
+            if "ModalityLUTSequence" in source:
+                raise ValueError("DICOM modality lookup tables require a dedicated adapter.")
             pixels = source.pixel_array
             if frame_index is not None and source.NumberOfFrames > 1:
                 if pixels.shape != (source.NumberOfFrames, source.Rows, source.Columns):
@@ -259,7 +330,26 @@ def _assemble_acquisition(records):
                 pixels = pixels[frame_index]
             if pixels.shape != (source.Rows, source.Columns):
                 raise ValueError("DICOM pixel data must contain one grayscale image per frame.")
-            data[:, :, z, echo] = (pixels.astype(float) * slope + intercept).T
+            if uses_real_world:
+                slope, intercept = _linear_real_world_scaling(ds, source, pixels)
+                mapping = ds.RealWorldValueMappingSequence[0]
+                first_mapping = reference.RealWorldValueMappingSequence[0]
+                if any(
+                    mapping.get(key) != first_mapping.get(key)
+                    for key in ("MeasurementUnitsCodeSequence", "QuantityDefinitionSequence")
+                ):
+                    raise ValueError("DICOM real-world units and quantity must match.")
+            else:
+                slope = float(getattr(ds, "RescaleSlope", 1))
+                intercept = float(getattr(ds, "RescaleIntercept", 0))
+                if not np.isfinite(slope) or slope <= 0 or not np.isfinite(intercept):
+                    raise ValueError(
+                        "DICOM rescale slope must be positive and scaling must be finite."
+                    )
+            scaled = pixels.astype(float) * slope + intercept
+            if not np.all(np.isfinite(scaled)):
+                raise ValueError("DICOM scaling produced nonfinite pixel values.")
+            data[:, :, z, observation] = scaled.T
 
     affine_lps = np.eye(4)
     affine_lps[:3, 0] = orientation[:3] * spacing[1]
@@ -267,10 +357,13 @@ def _assemble_acquisition(records):
     affine_lps[:3, 2] = slice_vector
     affine_lps[:3, 3] = ordered_positions[0]
     affine_ras = np.diag([-1, -1, 1, 1]) @ affine_lps
-    parameters = {"EchoTime": echo_times} if echo_times[0] is not None else {}
+    parameters = {
+        parameter: [values[index] for values in observations]
+        for index, parameter in enumerate(columns)
+    }
     for key in ("RepetitionTime", "FlipAngle"):
         if hasattr(reference, key):
-            parameters[key] = np.repeat(float(getattr(reference, key)), len(echo_times))
+            parameters[key] = np.repeat(float(getattr(reference, key)), len(observations))
     header = pydicom.dcmread(records[0][0], stop_before_pixels=True).to_json_dict()
     source = records[0][1]
     metadata = {
@@ -279,11 +372,18 @@ def _assemble_acquisition(records):
         "SeriesInstanceUID": str(source.SeriesInstanceUID),
         "FrameOfReferenceUID": str(source.FrameOfReferenceUID),
         "DICOMReferenceHeader": header,
+        **({"DICOMIntensityScaling": "RealWorldValueMapping"} if uses_real_world else {}),
         "DICOMFrames": [
             {
                 "SOPInstanceUID": str(parent.SOPInstanceUID),
                 **({"FrameNumber": index + 1} if index is not None else {}),
                 **({"EchoTime": float(ds.EchoTime)} if "EchoTime" in ds else {}),
+                **({"BValue": float(ds.DiffusionBValue)} if "BValue" in columns else {}),
+                **(
+                    {"RealWorldValueMapping": ds.RealWorldValueMappingSequence[0].to_json_dict()}
+                    if uses_real_world
+                    else {}
+                ),
                 "ImagePositionPatient": [float(value) for value in ds.ImagePositionPatient],
                 "RescaleSlope": float(getattr(ds, "RescaleSlope", 1)),
                 "RescaleIntercept": float(getattr(ds, "RescaleIntercept", 0)),
