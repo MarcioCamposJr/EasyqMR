@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -86,6 +86,9 @@ class ProjectActions:
         if stage == "quantification":
             view.inspection_tabs.setCurrentWidget(view.parameter_panel)
         elif stage == "analysis":
+            self.maximized = None
+            with QSignalBlocker(view.layout_combo):
+                view.layout_combo.setCurrentIndex(1)
             view.inspection_tabs.setCurrentWidget(view.reference_tab)
         view.inspection_stack.setCurrentWidget(
             view.preparation_tabs if stage == "preparation" else view.inspection_tabs

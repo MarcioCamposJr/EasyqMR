@@ -115,6 +115,27 @@ def test_double_click_focus_restores_three_planes(desktop_window, series):
     assert view.plane_i_view.isVisibleTo(view.image_splitter)
 
 
+def test_analysis_always_opens_side_by_side(desktop_window, series):
+    window = desktop_window
+    window.set_series(series, "Input")
+    window._analysis_ready(analyze(series))
+    view = window.view
+
+    for layout in (0, 1):
+        view.workspace_tabs.setCurrentIndex(1)
+        view.layout_combo.setCurrentIndex(layout)
+        if layout == 1:
+            view.source_view.maximize_requested.emit(view.source_view)
+            assert not view.map_view.isVisibleTo(view.image_splitter)
+
+        view.workspace_tabs.setCurrentIndex(2)
+        assert view.layout_combo.currentText() == "Side by side"
+        assert view.source_view.isVisibleTo(view.image_splitter)
+        assert view.map_view.isVisibleTo(view.image_splitter)
+        assert not view.plane_i_view.isVisibleTo(view.image_splitter)
+        assert not view.plane_j_view.isVisibleTo(view.image_splitter)
+
+
 def test_preparation_always_uses_three_slices_without_layout_selector(desktop_window, series):
     window = desktop_window
     window.set_series(series, "Input")
