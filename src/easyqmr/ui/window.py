@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from easyqmr import __version__
 from easyqmr.application.fitting import fit_acquisition, probe_signal
 from easyqmr.application.project import ObjectKind
+from easyqmr.application.segmentation import DRAW_TOOLS
 from easyqmr.application.workspace import Workspace
 from easyqmr.core.models import MODELS
 from easyqmr.core.spatial import acquisition_plane
@@ -157,9 +158,10 @@ class MainWindow(QMainWindow):
         for name, button in self.view.tool_buttons.items():
             button.setChecked(name == mode)
         self.view.tool_group.setExclusive(True)
-        if mode != "rectangle":
-            self.project_actions.rectangle_draft = None
-            self.view.segmentation_panel.clear_rectangle()
+        had_draft = self.project_actions.roi_draft is not None
+        self.clear_roi_draft()
+        if mode not in DRAW_TOOLS:
+            self.view.segmentation_panel.clear_drawing()
         for viewer in (
             self.view.source_view,
             self.view.map_view,
@@ -167,20 +169,24 @@ class MainWindow(QMainWindow):
             self.view.plane_j_view,
         ):
             viewer.set_mode(mode)
+        if had_draft:
+            self.render()
+
+    def clear_roi_draft(self):
+        self.project_actions.roi_draft = None
+        for viewer in (
+            self.view.source_view,
+            self.view.map_view,
+            self.view.plane_i_view,
+            self.view.plane_j_view,
+        ):
+            viewer.canvas.cancel_drag()
 
     def cancel_segmentation_preview(self):
         if hasattr(self, "preparation_actions"):
             self.preparation_actions.clear_preview()
         self.view.segmentation_panel.preview_active = False
         if hasattr(self, "project_actions"):
-            self.project_actions.rectangle_draft = None
-            for viewer in (
-                self.view.source_view,
-                self.view.map_view,
-                self.view.plane_i_view,
-                self.view.plane_j_view,
-            ):
-                viewer.canvas.last_position = viewer.canvas.press_position = None
             self.set_interaction_mode("cursor")
             self.render()
 
@@ -220,15 +226,8 @@ class MainWindow(QMainWindow):
 
     def _set_cursor(self, cursor):
         self._active_probe = None
-        if self.project_actions.rectangle_draft is not None:
-            for viewer in (
-                self.view.source_view,
-                self.view.map_view,
-                self.view.plane_i_view,
-                self.view.plane_j_view,
-            ):
-                viewer.canvas.last_position = viewer.canvas.press_position = None
-        self.project_actions.rectangle_draft = None
+        if self.view.source_view.mode in DRAW_TOOLS:
+            self.clear_roi_draft()
         self.cursor_ijk = tuple(cursor)
         self.selected = tuple(cursor[:2])
         self.render()
@@ -446,7 +445,7 @@ class MainWindow(QMainWindow):
             return
         self.selected = None
         self._active_probe = None
-        self.project_actions.rectangle_draft = None
+        self.clear_roi_draft()
         self.view.segmentation_panel.preview_active = False
         self.cursor_ijk = tuple(size // 2 for size in acquisition.shape)
         self.view.source_view.show_empty("Loading acquisition…")
@@ -730,6 +729,8 @@ class MainWindow(QMainWindow):
 
     def select_observation(self, index):
         self.preparation_actions.clear_preview()
+        if self.view.source_view.mode in DRAW_TOOLS:
+            self.clear_roi_draft()
         acquisition = self.workspace.acquisition
         if acquisition is not None and index >= 0:
             self.view.segmentation_panel.set_threshold_domain(acquisition.observations[..., index])

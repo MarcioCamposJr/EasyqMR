@@ -23,7 +23,13 @@ from easyqmr.application.acquisitions import (
 )
 from easyqmr.application.project import ObjectKind, ParametricMap, Project
 from easyqmr.application.regional import analyze_regions
-from easyqmr.application.segmentation import MaskEditor, rectangle_plane, threshold_mask
+from easyqmr.application.segmentation import (
+    DRAW_TOOLS,
+    MaskEditor,
+    roi_footprint,
+    roi_plane,
+    threshold_mask,
+)
 from easyqmr.application.workspace import Workspace
 from easyqmr.core.acquisition import readonly
 from easyqmr.io.acquisition import load_acquisition
@@ -39,7 +45,7 @@ class ProjectActions:
         self.dirty = False
         self.editor = MaskEditor(window.workspace.project)
         self.display_limits = {}
-        self.rectangle_draft = None
+        self.roi_draft = None
 
     @property
     def state(self):
@@ -68,7 +74,7 @@ class ProjectActions:
         self.state.stage = stage
         view = self.window.view
         view.set_sidebar_stage(index)
-        if stage != "preparation" and view.source_view.mode == "rectangle":
+        if stage != "preparation" and view.source_view.mode in DRAW_TOOLS:
             self.window.set_interaction_mode("cursor")
         model_index = view.inspection_tabs.indexOf(view.parameter_panel)
         view.inspection_tabs.setTabVisible(model_index, stage == "quantification")
@@ -341,17 +347,19 @@ class ProjectActions:
         panel.preview_active = False
         self.window.display_mask(created=True)
 
-    def preview_rectangle(self, axis, bounds):
+    def preview_roi(self, tool, points, axis):
         if self.state.acquisition is None or self.window.task is not None:
             return
         if self.window.view.segmentation_panel.region_scope.currentData() not in (None, axis):
             return
-        self.rectangle_draft = (axis, self.window.cursor_ijk[axis], bounds)
+        footprint = roi_footprint(self.state.acquisition, axis, tool, points)
+        self.roi_draft = (axis, self.window.cursor_ijk[axis], footprint)
         self.window.render()
 
-    def finish_rectangle_preview(self):
-        self.rectangle_draft = None
-        self.window.render()
+    def finish_roi_preview(self):
+        if self.roi_draft is not None:
+            self.roi_draft = None
+            self.window.render()
 
     def preview_for_plane(self, axis, index, observation):
         panel = self.window.view.segmentation_panel
@@ -362,21 +370,21 @@ class ProjectActions:
             return None
         acquisition = self.state.acquisition
         target_axis = panel.region_scope.currentData()
-        if self.rectangle_draft is not None:
-            drawing_axis, drawing_index, bounds = self.rectangle_draft
+        if self.roi_draft is not None:
+            drawing_axis, drawing_index, footprint = self.roi_draft
             panel.feedback.setText("Release to save · Esc to cancel")
-            return rectangle_plane(
+            return roi_plane(
+                footprint,
                 acquisition.shape,
                 drawing_axis,
                 drawing_index,
-                bounds,
                 target_axis is None,
                 axis,
                 index,
             )
         if not panel.preview_active or panel.current_effect != "threshold":
             hint = ""
-            if panel.current_effect == "rectangle":
+            if panel.current_effect in DRAW_TOOLS:
                 hint = "Drag on an image to draw an ROI."
                 if target_axis is not None:
                     hint = f"Draw in plane {'IJK'[target_axis]}."
@@ -407,6 +415,9 @@ class ProjectActions:
         return mask
 
     def rectangle(self, x0, y0, x1, y1, *, axis=2):
+        self.draw_roi("rectangle", ((x0, y0), (x1, y1)), axis=axis)
+
+    def draw_roi(self, tool, points, *, axis):
         acquisition = self.state.acquisition
         if acquisition is None or self.window.task is not None:
             return
@@ -414,32 +425,34 @@ class ProjectActions:
         target_axis = panel.region_scope.currentData()
         if target_axis not in (None, axis):
             return
-        self.rectangle_draft = None
+        footprint = roi_footprint(acquisition, axis, tool, points)
+        occupied = np.argwhere(footprint)
+        if not len(occupied):
+            return
+        self.roi_draft = None
         panel.preview_active = False
         mask = np.zeros(acquisition.shape, dtype=bool)
-        x0, x1 = sorted((x0, x1))
-        y0, y1 = sorted((y0, y1))
-        cursor = self.window.cursor_ijk
-        fixed = cursor[axis]
+        fixed = self.window.cursor_ijk[axis]
         remaining = [value for value in range(3) if value != axis]
         slices = [slice(None)] * 3
-        slices[remaining[0]] = slice(x0, x1 + 1)
-        slices[remaining[1]] = slice(y0, y1 + 1)
         all_slices = target_axis is None
-        slices[axis] = slice(None) if all_slices else fixed
-        mask[tuple(slices)] = True
+        slices[axis] = slice(None) if all_slices else slice(fixed, fixed + 1)
+        mask[tuple(slices)] = np.expand_dims(footprint, axis)
+        lower, upper = occupied.min(axis=0), occupied.max(axis=0)
+        center = (lower + upper) // 2
+        if not footprint[tuple(center)]:
+            center = occupied[np.argmin(np.sum((occupied - center) ** 2, axis=1))]
+        focus = list(self.window.cursor_ijk)
+        focus[remaining[0]], focus[remaining[1]] = map(int, center)
         self.state.set_mask(
             mask,
-            f"Rectangle ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
-            method=f"rectangle axis {axis}, [{x0}, {y0}] to [{x1}, {y1}], "
+            f"{tool.title()} ROI {len(self.state.project.items(ObjectKind.SEGMENTATION)) + 1}",
+            method=f"{tool} axis {axis}, {lower.tolist()} to {upper.tolist()}, "
             f"scope {'all slices' if all_slices else fixed}",
             plane_axis=axis,
             slice_index=None if all_slices else fixed,
             observation_index=self.window.view.echo_combo.currentIndex(),
-            focus_ijk=tuple(
-                fixed if i == axis else ((x0 + x1) // 2 if i == remaining[0] else (y0 + y1) // 2)
-                for i in range(3)
-            ),
+            focus_ijk=tuple(focus),
         )
         self.window.view.tool_buttons["cursor"].click()
         self.window.display_mask(created=True)

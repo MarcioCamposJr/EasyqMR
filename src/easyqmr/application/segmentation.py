@@ -5,6 +5,8 @@ from scipy import ndimage
 
 from easyqmr.application.project import ObjectKind
 
+DRAW_TOOLS = ("rectangle", "circle")
+
 
 def _largest_region(mask):
     labels, count = ndimage.label(mask)
@@ -71,17 +73,37 @@ def threshold_mask(acquisition, observation, lower, upper):
     return np.isfinite(volume) & (volume >= lower) & (volume <= upper)
 
 
-def rectangle_plane(shape, axis, index, bounds, all_slices, view_axis, view_index):
-    """Project a voxel-aligned box onto a plane without allocating a 3D draft."""
-    remaining = [value for value in range(3) if value != axis]
-    x0, y0, x1, y1 = bounds
-    ranges = [(0, size) for size in shape]
-    for dimension, low, high in [(remaining[0], x0, x1), (remaining[1], y0, y1)]:
-        ranges[dimension] = (max(0, min(low, high)), min(shape[dimension], max(low, high) + 1))
-    if not all_slices:
-        ranges[axis] = (index, index + 1)
-    plane_axes = [value for value in range(3) if value != view_axis]
-    mask = np.zeros(tuple(shape[value] for value in plane_axes), dtype=bool)
-    if ranges[view_axis][0] <= view_index < ranges[view_axis][1]:
-        mask[tuple(slice(*ranges[value]) for value in plane_axes)] = True
-    return mask
+def roi_footprint(acquisition, axis, tool, points):
+    axes = [value for value in range(3) if value != axis]
+    width, height = (acquisition.shape[value] for value in axes)
+    (x0, y0), (x1, y1) = points
+    if tool == "rectangle":
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        mask = np.zeros((width, height), dtype=bool)
+        mask[max(0, x0) : max(0, x1 + 1), max(0, y0) : max(0, y1 + 1)] = True
+        return mask
+    if tool == "circle":
+        basis = acquisition.affine[:3, axes]
+        metric = basis.T @ basis
+        radius = basis @ [x1 - x0, y1 - y0]
+        dx, dy = np.ogrid[-x0 : width - x0, -y0 : height - y0]
+        distance = metric[0, 0] * dx**2 + 2 * metric[0, 1] * dx * dy + metric[1, 1] * dy**2
+        return distance <= np.nextafter(radius @ radius, np.inf)
+    raise ValueError(f"Unknown drawing tool: {tool}")
+
+
+def roi_plane(footprint, shape, axis, index, all_slices, view_axis, view_index):
+    """Project the drawn region onto another plane using only 2D arrays."""
+    if view_axis == axis:
+        return footprint if all_slices or index == view_index else np.zeros_like(footprint)
+    line = np.take(footprint, view_index, axis=view_axis - (view_axis > axis))
+    depth_axis = axis - (axis > view_axis)
+    plane = np.zeros(tuple(size for i, size in enumerate(shape) if i != view_axis), dtype=bool)
+    if all_slices:
+        plane[:] = np.expand_dims(line, depth_axis)
+    else:
+        selection = [slice(None)] * 2
+        selection[depth_axis] = index
+        plane[tuple(selection)] = line
+    return plane

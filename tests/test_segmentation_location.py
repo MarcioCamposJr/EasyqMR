@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from easyqmr.application.project import Project
-from easyqmr.application.segmentation import MaskEditor, rectangle_plane
+from easyqmr.application.segmentation import MaskEditor, roi_footprint, roi_plane
 from easyqmr.core.acquisition import Acquisition
 from easyqmr.io.project import load_project, save_project
 
@@ -83,6 +83,8 @@ def test_invalid_segment_location_is_rejected(series, location):
 def test_rectangle_preview_projection_matches_saved_volume(axis, all_slices):
     shape = (5, 6, 7)
     mask = np.zeros(shape, dtype=bool)
+    acquisition = Acquisition(mask.astype(float), np.eye(4))
+    footprint = roi_footprint(acquisition, axis, "rectangle", ((3, 0), (1, 2)))
     axes = [value for value in range(3) if value != axis]
     slices = [slice(None)] * 3
     slices[axis] = slice(None) if all_slices else 2
@@ -90,5 +92,18 @@ def test_rectangle_preview_projection_matches_saved_volume(axis, all_slices):
     mask[tuple(slices)] = True
     for view_axis in range(3):
         for index in range(shape[view_axis]):
-            preview = rectangle_plane(shape, axis, 2, (1, 0, 3, 2), all_slices, view_axis, index)
+            preview = roi_plane(footprint, shape, axis, 2, all_slices, view_axis, index)
             np.testing.assert_array_equal(preview, np.take(mask, index, axis=view_axis))
+
+
+def test_circle_uses_physical_distance_even_with_anisotropic_voxels_and_shear():
+    affine = np.diag([2.0, 3.0, 5.0, 1.0])
+    affine[0, 1] = 1.5
+    acquisition = Acquisition(np.ones((9, 9, 2)), affine)
+    center = (4, 4)
+    edge = (6, 4)
+    mask = roi_footprint(acquisition, 2, "circle", (center, edge))
+    expected = np.empty((9, 9), dtype=bool)
+    for x, y in np.ndindex(expected.shape):
+        expected[x, y] = np.linalg.norm(affine[:3, :2] @ [x - 4, y - 4]) <= 4
+    np.testing.assert_array_equal(mask, expected)

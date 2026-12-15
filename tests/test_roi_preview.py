@@ -204,37 +204,66 @@ def test_saved_mask_visibility_follows_the_mask_list(desktop_window, series, qt_
 
 
 @pytest.mark.parametrize("all_slices", [False, True])
-def test_rectangle_drag_previews_then_saves_only_on_release(desktop_window, series, all_slices):
+@pytest.mark.parametrize(
+    ("tool", "points", "area"),
+    [("rectangle", ((0, 0), (2, 1)), 6), ("circle", ((1, 0), (2, 0)), 3)],
+)
+def test_drawing_previews_then_saves_only_on_release(
+    desktop_window, series, all_slices, tool, points, area
+):
     window = desktop_window
     window.set_series(series, "Input")
     panel = window.view.segmentation_panel
-    panel.effect_buttons["rectangle"].click()
+    panel.effect_buttons[tool].click()
     if not all_slices:
         panel.region_scope.setCurrentIndex(panel.region_scope.findData(1))
-        window.view.source_view.rectangle_preview.emit(0, 0, 2, 1)
-        assert window.project_actions.rectangle_draft is None
-        window.view.source_view.rectangle_selected.emit(0, 0, 2, 1)
+        window.view.source_view.roi_preview.emit(tool, points)
+        assert window.project_actions.roi_draft is None
+        window.view.source_view.roi_selected.emit(tool, points)
         assert window.workspace.mask is None
     viewer = window.view.plane_j_view
-    viewer.rectangle_preview.emit(0, 0, 2, 1)
+    viewer.roi_preview.emit(tool, points)
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []
     assert viewer._preview_actor is not None
     previews = [
         window.project_actions.preview_for_plane(axis, window.cursor_ijk[axis], 0).copy()
         for axis in range(3)
     ]
-    viewer.rectangle_selected.emit(0, 0, 2, 1)
-    viewer.rectangle_finished.emit()
+    viewer.roi_selected.emit(tool, points)
+    viewer.roi_finished.emit()
     node = window.workspace.project.get(window.workspace.mask_id)
     assert node.payload.plane_axis == 1
     assert node.payload.slice_index == (None if all_slices else window.cursor_ijk[1])
-    assert node.payload.mask.sum() == 6 * (series.shape[1] if all_slices else 1)
+    assert node.payload.mask.sum() == area * (series.shape[1] if all_slices else 1)
     for axis, preview in enumerate(previews):
         np.testing.assert_array_equal(
             np.take(node.payload.mask, window.cursor_ijk[axis], axis=axis), preview
         )
     assert viewer._preview_actor is None
     assert "slice" in window.view.output_browser.currentItem().text(0)
+
+
+def test_circle_mouse_drag_uses_the_press_as_center(desktop_window, series, qt_app, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = desktop_window
+    window.show()
+    window.set_series(series, "Input")
+    window.view.segmentation_panel.effect_buttons["circle"].click()
+    qt_app.processEvents()
+    viewer = window.view.source_view
+    monkeypatch.setattr(viewer, "screen_index", lambda x, y: (int(x) // 10, int(y) // 10))
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(viewer.canvas, left, pos=QPoint(10, 10))
+    QTest.mouseMove(viewer.canvas, QPoint(20, 10))
+    assert viewer._preview_actor is not None
+    assert window.workspace.mask is None
+    QTest.mouseRelease(viewer.canvas, left, pos=QPoint(20, 10))
+    expected = np.zeros(series.shape, dtype=bool)
+    expected[:3, 1, :] = True
+    np.testing.assert_array_equal(window.workspace.mask, expected)
+    assert viewer._preview_actor is None
 
 
 def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
@@ -278,15 +307,16 @@ def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
     assert scope.currentText() == "All slices"
 
 
-def test_escape_cancels_an_in_progress_rectangle_before_release(desktop_window, series):
+@pytest.mark.parametrize("tool", ["rectangle", "circle"])
+def test_escape_cancels_an_in_progress_drawing_before_release(desktop_window, series, tool):
     from PySide6.QtCore import QPointF
 
     window = desktop_window
     window.set_series(series, "Input")
-    window.view.segmentation_panel.effect_buttons["rectangle"].click()
+    window.view.segmentation_panel.effect_buttons[tool].click()
     viewer = window.view.source_view
     viewer.canvas.press_position = viewer.canvas.last_position = QPointF(10, 10)
-    viewer.rectangle_preview.emit(0, 0, 2, 1)
+    viewer.roi_preview.emit(tool, ((0, 0), (2, 1)))
     window.cancel_preview_shortcut.activated.emit()
     assert viewer.canvas.press_position is None
     assert viewer.mode == "cursor"
@@ -304,9 +334,9 @@ def test_scrolling_during_drag_discards_the_draft_instead_of_saving_on_another_s
     window.view.segmentation_panel.effect_buttons["rectangle"].click()
     viewer = window.view.source_view
     viewer.canvas.press_position = viewer.canvas.last_position = QPointF(10, 10)
-    viewer.rectangle_preview.emit(0, 0, 2, 1)
+    viewer.roi_preview.emit("rectangle", ((0, 0), (2, 1)))
     window.step_plane(2, -1)
-    assert window.project_actions.rectangle_draft is None
+    assert window.project_actions.roi_draft is None
     assert viewer.canvas.press_position is None
     assert viewer._preview_actor is None
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []

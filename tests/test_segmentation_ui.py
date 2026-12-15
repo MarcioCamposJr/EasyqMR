@@ -247,7 +247,7 @@ def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_windo
     segmentation.region_scope.setCurrentIndex(segmentation.region_scope.findData(2))
     assert window.view.source_view.mode == "rectangle"
     assert not window.view.tool_buttons["cursor"].isChecked()
-    window.view.source_view.rectangle_selected.emit(1, 1, 1, 1)
+    window.view.source_view.roi_selected.emit("rectangle", ((1, 1), (1, 1)))
     mask_id = window.workspace.mask_id
     original = window.workspace.mask.copy()
     assert np.count_nonzero(original) == 1

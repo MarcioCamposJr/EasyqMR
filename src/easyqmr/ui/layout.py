@@ -138,19 +138,18 @@ class WorkspaceView(QWidget):
             viewer.slice_step.connect(
                 lambda step, target=viewer: controller.step_plane(target.plane_axis, step)
             )
-            viewer.rectangle_selected.connect(
-                lambda *points, target=viewer: controller.project_actions.rectangle(
-                    *points, axis=target.plane_axis
+            viewer.roi_selected.connect(
+                lambda tool, points, target=viewer: controller.project_actions.draw_roi(
+                    tool, points, axis=target.plane_axis
                 )
             )
-            viewer.rectangle_preview.connect(
-                lambda *points, target=viewer: controller.project_actions.preview_rectangle(
-                    target.plane_axis, points
+            viewer.roi_preview.connect(
+                lambda tool, points, target=viewer: controller.project_actions.preview_roi(
+                    tool, points, target.plane_axis
                 )
             )
-            viewer.rectangle_finished.connect(
-                lambda: controller.project_actions.finish_rectangle_preview()
-            )
+            viewer.roi_finished.connect(lambda: controller.project_actions.finish_roi_preview())
+            viewer.plane_changed.connect(controller.clear_roi_draft)
             viewer.plane_changed.connect(controller.render)
             viewer.maximize_requested.connect(
                 lambda target: controller.project_actions.maximize_viewer(target)

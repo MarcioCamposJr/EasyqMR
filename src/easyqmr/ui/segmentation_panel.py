@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from easyqmr.application.segmentation import DRAW_TOOLS
 from easyqmr.ui.icons import tool_icon
 from easyqmr.ui.model_segmentation_options import ModelSegmentationOptions
 from easyqmr.ui.preparation_tools import preparation_layout
@@ -70,6 +71,7 @@ class SegmentationPanel(QWidget):
             (
                 ("threshold", "Threshold"),
                 ("rectangle", "Rectangle"),
+                ("circle", "Circle"),
                 ("brain", "Brainchop"),
                 ("total_segmentation", "TotalSegmentator"),
             ),
@@ -176,6 +178,7 @@ class SegmentationPanel(QWidget):
             "The saved ROI applies to all images in this set.",
             "rectangle": "Draw in the selected plane, or in any plane for All slices. "
             "The saved ROI applies to all images in this set.",
+            "circle": "Drag from the center to the edge of the circle in the selected plane.",
             "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
             "then review and refine the saved segments.",
             "total_segmentation": "Segment anatomical structures in the current MRI observation.",
@@ -187,28 +190,29 @@ class SegmentationPanel(QWidget):
         self.threshold_options.setVisible(name == "threshold")
         self.brain_options.setVisible(name == "brain")
         self.total_options.setVisible(name == "total_segmentation")
-        self.effect_controls.setVisible(name in ("threshold", "rectangle"))
-        self.scope_options.setVisible(name in ("threshold", "rectangle"))
-        self.preview_toggle.setVisible(name in ("threshold", "rectangle"))
-        self.cancel_button.setVisible(name in ("threshold", "rectangle"))
+        uses_scope = name == "threshold" or name in DRAW_TOOLS
+        self.effect_controls.setVisible(uses_scope)
+        self.scope_options.setVisible(uses_scope)
+        self.preview_toggle.setVisible(uses_scope)
+        self.cancel_button.setVisible(uses_scope)
         self.apply_button.setVisible(name == "threshold")
         if activate:
-            self.preview_active = name in ("threshold", "rectangle")
-            self.controller.set_interaction_mode("rectangle" if name == "rectangle" else "cursor")
+            self.preview_active = uses_scope
+            self.controller.set_interaction_mode(name if name in DRAW_TOOLS else "cursor")
             self.controller._update_controls()
             self.controller.render()
 
     def parameters_changed(self):
         self.preview_active = True
         if hasattr(self.controller, "project_actions"):
-            self.controller.project_actions.rectangle_draft = None
+            self.controller.clear_roi_draft()
             self.controller.hide_mask()
             self.controller.render()
 
-    def clear_rectangle(self):
-        if self.current_effect == "rectangle":
+    def clear_drawing(self):
+        if self.current_effect in DRAW_TOOLS:
             self.effect_group.setExclusive(False)
-            self.effect_buttons["rectangle"].setChecked(False)
+            self.effect_buttons[self.current_effect].setChecked(False)
             self.effect_group.setExclusive(True)
             self.current_effect = None
             self.effect_title.setText("Choose a tool")

@@ -25,6 +25,7 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderer,
 )
 
+from easyqmr.application.segmentation import DRAW_TOOLS
 from easyqmr.ui.vtk_canvas import VTKCanvas
 from easyqmr.ui.vtk_support import ACCENT, MUTED, image_data, lookup_table, matrix4x4
 
@@ -35,6 +36,9 @@ class ImageCanvas(VTKCanvas):
         self.owner = owner
         self.last_position = None
         self.press_position = None
+
+    def cancel_drag(self):
+        self.last_position = self.press_position = None
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -47,13 +51,16 @@ class ImageCanvas(VTKCanvas):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.last_position = self.press_position = event.position()
-            if self.owner.mode == "rectangle":
-                self._preview_rectangle(event.position())
+            if self.owner.mode in DRAW_TOOLS:
+                self._draw_roi(event.position())
             event.accept()
 
     def mouseDoubleClickEvent(self, event):
+        if self.owner.mode in DRAW_TOOLS:
+            self.mousePressEvent(event)
+            return
         self.owner.maximize_requested.emit(self.owner)
-        self.last_position = self.press_position = None
+        self.cancel_drag()
         event.accept()
 
     def mouseMoveEvent(self, event):
@@ -61,28 +68,28 @@ class ImageCanvas(VTKCanvas):
             delta = event.position() - self.last_position
             self.last_position = event.position()
             self.owner.drag(delta.x(), delta.y())
-            if self.owner.mode == "rectangle":
-                self._preview_rectangle(event.position())
+            if self.owner.mode in DRAW_TOOLS:
+                self._draw_roi(event.position())
         event.accept()
 
     def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
         if self.press_position is not None and self.owner.mode == "cursor":
             if (event.position() - self.press_position).manhattanLength() < 5:
                 self.owner.pick(event.position().x(), event.position().y())
-        elif self.press_position is not None and self.owner.mode == "rectangle":
-            start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
-            end = self.owner.screen_index(event.position().x(), event.position().y())
-            if start is not None and end is not None:
-                self.owner.rectangle_selected.emit(*start, *end)
-        self.last_position = self.press_position = None
-        self.owner.rectangle_finished.emit()
+        elif self.press_position is not None and self.owner.mode in DRAW_TOOLS:
+            self._draw_roi(event.position(), final=True)
+            self.owner.roi_finished.emit()
+        self.cancel_drag()
         event.accept()
 
-    def _preview_rectangle(self, position):
+    def _draw_roi(self, position, *, final=False):
         start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
         end = self.owner.screen_index(position.x(), position.y())
         if start is not None and end is not None:
-            self.owner.rectangle_preview.emit(*start, *end)
+            signal = self.owner.roi_selected if final else self.owner.roi_preview
+            signal.emit(self.owner.mode, (start, end))
 
     def wheelEvent(self, event):
         steps = event.angleDelta().y() / 120
@@ -97,9 +104,9 @@ class ImageViewer(QFrame):
     voxel_clicked = Signal(int, int)
     slice_step = Signal(int)
     camera_changed = Signal(object)
-    rectangle_selected = Signal(int, int, int, int)
-    rectangle_preview = Signal(int, int, int, int)
-    rectangle_finished = Signal()
+    roi_selected = Signal(str, object)
+    roi_preview = Signal(str, object)
+    roi_finished = Signal()
     maximize_requested = Signal(object)
     plane_changed = Signal()
 
@@ -350,9 +357,8 @@ class ImageViewer(QFrame):
             "pan": Qt.CursorShape.OpenHandCursor,
             "zoom": Qt.CursorShape.SizeVerCursor,
             "window": Qt.CursorShape.SizeAllCursor,
-            "rectangle": Qt.CursorShape.CrossCursor,
         }
-        self.canvas.setCursor(cursors[mode])
+        self.canvas.setCursor(Qt.CursorShape.CrossCursor if mode in DRAW_TOOLS else cursors[mode])
 
     def zoom(self, factor):
         if self._source is None:

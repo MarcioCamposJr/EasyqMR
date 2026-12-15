@@ -94,6 +94,9 @@ def tool_icon(name):
             paths = [[(5, 5), (19, 5), (19, 19), (5, 19), (5, 5)]]
             for x, y in [(5, 5), (19, 5), (19, 19), (5, 19)]:
                 painter.fillRect(QRectF(x - 1.5, y - 1.5, 3, 3), QColor(color))
+        elif name == "circle":
+            painter.drawEllipse(QRectF(4, 4, 16, 16))
+            paths = [[(12, 12), (18, 7)]]
         elif name in ("dilate", "erode"):
             painter.drawRoundedRect(QRectF(7, 7, 10, 10), 1, 1)
             if name == "dilate":
