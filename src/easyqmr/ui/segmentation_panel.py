@@ -288,7 +288,7 @@ class RefinementPanel(QWidget):
         if mask_id:
             self.description.setText(self.EFFECTS[self.current_effect][1])
         else:
-            self.description.setText("Select a mask in Prepared images and masks.")
+            self.description.setText("Select a mask in the Masks panel.")
 
     def apply(self):
         try:

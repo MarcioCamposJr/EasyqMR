@@ -152,7 +152,10 @@ class ProjectActions:
                 if self.state.stage != "analysis":
                     self.window.cancel_segmentation_preview()
                     parent = node.parents[0]
-                    if self.state.dataset_id != parent.id:
+                    if (self.state.dataset_id, self.state.dataset_revision) != (
+                        parent.id,
+                        parent.revision,
+                    ):
                         self.state.activate_dataset(parent.id, parent.revision)
                         self.window.display_dataset()
                     self.state.activate_mask(node.id)

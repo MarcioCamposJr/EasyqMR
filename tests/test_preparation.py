@@ -90,6 +90,8 @@ def test_alignment_preview_is_unpublished_until_saved_and_restores_transform_his
     preview = prepare_alignment(project, reference.id, [second.id], method="resample")
     assert len(project.objects) == 2
     nodes = publish_alignment(project, preview, "Aligned set", create_set=True)
+    assert len(project.items(ObjectKind.DATASET)) == 3
+    assert (nodes[0].id, nodes[0].revision) == (second.id, 2)
     combined = nodes[-1]
     assert combined.payload.observation_count == 2
     np.testing.assert_allclose(combined.payload.data[..., 0], acquisition.data, atol=1e-10)
@@ -97,7 +99,10 @@ def test_alignment_preview_is_unpublished_until_saved_and_restores_transform_his
     restored = load_project(save_project(project, tmp_path / "alignment.easyqmr"))
     history = restored.get(nodes[0].id).payload.metadata["ProcessingHistory"][-1]
     np.testing.assert_array_equal(history["reference_to_source_ras"], np.eye(4))
-    assert len(restored.get(nodes[0].id).parents) == 2
+    assert (history["reference_id"], history["reference_revision"]) == (reference.id, 1)
+    assert (history["source_id"], history["source_revision"]) == (second.id, 1)
+    assert combined.parents[1].id == second.id and combined.parents[1].revision == 2
+    np.testing.assert_array_equal(restored.versions[second.id, 1].payload.data, second.payload.data)
     project.revise(second.id, second.payload, "change input")
     assert project.is_stale(combined.id)
     count = len(project.objects)

@@ -247,8 +247,8 @@ def prepare_alignment(
 
 
 def publish_alignment(project, preview, name, *, create_set=False):
-    if not name.strip():
-        raise ValueError("Enter an output name.")
+    if create_set and not name.strip():
+        raise ValueError("Enter an image set name.")
     for node in (preview.reference, *(node for node, _ in preview.images)):
         if node.id not in project.objects or project.get(node.id).revision != node.revision:
             raise ValueError("The inputs changed. Run a new preparation preview before saving.")
@@ -256,11 +256,10 @@ def publish_alignment(project, preview, name, *, create_set=False):
     labels = [preview.reference.name, *(node.name for node, _ in preview.images)]
     combined = combine_acquisitions(acquisitions, labels) if create_set else None
     nodes = [
-        project.add_dataset(
+        project.revise(
+            node.id,
             acquisition,
-            f"{name.strip()} · {node.name}",
-            parent_ids=(node.id, preview.reference.id),
-            operation=preview.method,
+            preview.method,
         )
         for node, acquisition in preview.images
     ]

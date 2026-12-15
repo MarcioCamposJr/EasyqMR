@@ -159,8 +159,9 @@ def test_totalsegmentator_reviews_and_saves_individual_structures(
     assert len(calls) == 1
 
 
-def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(
-    desktop_window, series, qt_app
+@pytest.mark.parametrize("create_set", [False, True])
+def test_alignment_is_reviewed_in_three_planes_and_applied_to_the_inputs(
+    desktop_window, series, qt_app, create_set
 ):
     window = desktop_window
     window.resize(window.minimumSize())
@@ -173,10 +174,14 @@ def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(
     panel.moving_list.window().close()
     project = window.workspace.project
     original = project.get(moving).payload.data.copy()
+    window.workspace.set_mask(np.ones(series.shape, dtype=bool), "Moving mask")
+    mask_id = window.workspace.mask_id
+    window.display_mask(created=True)
     panel.preview_button.click()
     wait_task(window)
     assert window.workspace.dataset_id == reference
-    assert len(project.objects) == 2
+    assert project.get(moving).revision == 1
+    assert len(project.items(ObjectKind.DATASET)) == 2
     assert not panel.save_button.isEnabled()
     assert window.preparation_actions.preview is not None
     assert panel.comparison_controls.isVisible()
@@ -191,17 +196,32 @@ def test_alignment_is_reviewed_in_three_planes_and_published_only_on_save(
             assert result[0].shape == plane.shape
             assert np.isfinite(result[0]).all()
     np.testing.assert_array_equal(project.get(moving).payload.data, original)
-    panel.create_set.setChecked(True)
+    panel.create_set.setChecked(create_set)
+    assert panel.name_edit.isVisible() == create_set
     panel.review_check.setChecked(True)
     assert panel.save_button.isEnabled()
     panel.save_button.click()
     assert window.preparation_actions.preview is None
-    assert len(project.items(ObjectKind.DATASET)) == 4
-    assert window.workspace.acquisition.observation_count == 2
-    np.testing.assert_array_equal(window.workspace.acquisition.data, series.data[..., :2])
+    assert len(project.items(ObjectKind.DATASET)) == (3 if create_set else 2)
+    assert project.get(moving).revision == 2
+    np.testing.assert_array_equal(project.versions[moving, 1].payload.data, original)
+    if create_set:
+        np.testing.assert_array_equal(window.workspace.acquisition.data, series.data[..., :2])
+    else:
+        assert window.workspace.dataset_id == moving and window.workspace.dataset_revision == 2
+        np.testing.assert_array_equal(window.workspace.acquisition.data, series.data[..., 1])
+    assert window.view.input_browser.object_ids() == [window.workspace.dataset_id]
     assert window.project_actions.dirty
-    root = window.view.output_browser.topLevelItem(0)
-    assert root.text(0) == "Prepared images" and root.childCount() == 1
+    assert window.view.output_dock.windowTitle() == "Masks"
+    masks = window.view.output_browser
+    assert masks.topLevelItemCount() == 1
+    root = masks.topLevelItem(0)
+    assert root.text(0) == "Segmentations" and root.childCount() == 1
+    assert project.is_stale(mask_id)
+    masks.setCurrentItem(root.child(0))
+    masks.itemClicked.emit(root.child(0), 0)
+    assert window.workspace.mask_id == mask_id
+    assert window.workspace.dataset_id == moving and window.workspace.dataset_revision == 1
 
 
 def test_changing_registration_parameters_discards_a_reviewed_preview(desktop_window, series):
@@ -316,13 +336,15 @@ def test_extraction_locks_input_until_estimated_and_applies_to_the_whole_image(
 
     expected = np.zeros_like(acquisition.data)
     expected[1:3, 1:3, 1:3, :] = acquisition.data[1:3, 1:3, 1:3, :]
-    assert window.workspace.dataset_id != original_id
-    assert project.get(window.workspace.dataset_id).parents[0].id == original_id
+    assert window.workspace.dataset_id == original_id and window.workspace.dataset_revision == 2
+    assert len(project.items(ObjectKind.DATASET)) == 1
     assert view.echo_combo.currentIndex() == 1
     assert not project.items(ObjectKind.SEGMENTATION)
     assert window.workspace.mask is None
     np.testing.assert_array_equal(window.workspace.acquisition.data, expected)
-    np.testing.assert_array_equal(project.get(original_id).payload.data, acquisition.data)
+    np.testing.assert_array_equal(project.versions[original_id, 1].payload.data, acquisition.data)
+    assert view.input_browser.object_ids() == [original_id]
+    assert view.output_browser.topLevelItem(0).childCount() == 0
     assert options.apply_button.isVisible() and not options.apply_button.isEnabled()
     assert options.save_button.isVisible() and not options.save_button.isEnabled()
 

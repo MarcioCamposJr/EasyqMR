@@ -109,7 +109,7 @@ class ModelSegmentationOptions(QWidget):
             self.name_edit.setParent(self.review)
             self.name_edit.hide()
         else:
-            fields.addRow("Output", self.name_edit)
+            fields.addRow("Mask name" if extraction else "Output", self.name_edit)
         review.addLayout(fields)
         self.review_check = QCheckBox("I reviewed the labels")
         self.review_check.setToolTip("Review the preview in all planes before saving")
@@ -120,7 +120,7 @@ class ModelSegmentationOptions(QWidget):
         if extraction:
             self.apply_button = QPushButton("Apply to image")
             self.apply_button.setObjectName("primary")
-            self.apply_button.setToolTip("Open a new image with the background removed")
+            self.apply_button.setToolTip("Remove the background in a new revision of this image")
             self.apply_button.clicked.connect(
                 lambda: controller.preparation_actions.save_model(self, as_image=True)
             )

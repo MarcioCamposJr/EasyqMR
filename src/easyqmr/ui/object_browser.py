@@ -24,12 +24,17 @@ IMPORT_GROUP_ROLE = Qt.ItemDataRole.UserRole + 2
 def dataset_roots(project):
     datasets = project.items(ObjectKind.DATASET)
     grouped_sources = {
-        source["id"]
+        (source["id"], source.get("revision"))
         for node in datasets
         for source in node.payload.metadata.get("SourceDatasets", [])
         if isinstance(source, dict) and "id" in source
     }
-    return [node for node in datasets if node.id not in grouped_sources]
+    return [
+        node
+        for node in datasets
+        if (node.id, node.revision) not in grouped_sources
+        and (node.id, None) not in grouped_sources
+    ]
 
 
 def thumbnail(node, size=36, *, observation=0):
@@ -336,7 +341,11 @@ class ObjectBrowser(QTreeWidget):
                                 child, 0, QItemSelectionModel.SelectionFlag.NoUpdate
                             )
                         child.setSelected((node.id, observation) in selected)
-            if individual and self.role != "inputs":
+            if self.role == "inputs":
+                for node in individual:
+                    if node.payload.metadata.get("ProcessingHistory"):
+                        add_node(self, node)
+            elif individual:
                 group = QTreeWidgetItem(self, ["Individual images"])
                 batches = {}
                 for node in individual:
@@ -373,16 +382,6 @@ class ObjectBrowser(QTreeWidget):
                 if node.id not in shown_maps:
                     add_node(self, node)
         else:
-            if self.role == "prepared":
-                prepared = [
-                    node
-                    for node in dataset_roots(project)
-                    if node.payload.metadata.get("ProcessingHistory")
-                ]
-                if prepared:
-                    group = QTreeWidgetItem(self, ["Prepared images"])
-                    for node in prepared:
-                        add_node(group, node)
             if self.role in ("inputs", "datasets", "regions"):
                 add_datasets()
             if self.role in ("prepared", "regions", "results"):

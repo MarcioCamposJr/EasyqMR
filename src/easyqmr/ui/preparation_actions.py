@@ -173,8 +173,9 @@ class PreparationActions:
             return
         self.clear_preview()
         self.window.project_actions._datasets_ready(nodes)
-        self.window.view.output_browser.select_object(nodes[-1].id)
-        self.window.statusBar().showMessage("Prepared outputs saved. Original images preserved.")
+        self.window.statusBar().showMessage(
+            "Alignment applied. Previous image revisions preserved."
+        )
 
     def preview_model(self, options):
         window = self.window
@@ -246,7 +247,6 @@ class PreparationActions:
             return
         window = self.window
         preview = self.preview
-        publish = publish_brain_image if as_image else publish_brain
         try:
             if options.total_segmentation:
                 node = publish_total_segment(
@@ -258,7 +258,10 @@ class PreparationActions:
                 window.display_mask(created=True)
                 options.feedback.setText(f"Saved {node.name}.")
                 return
-            result = publish(window.workspace.project, preview, options.name_edit.text())
+            if as_image:
+                result = publish_brain_image(window.workspace.project, preview)
+            else:
+                result = publish_brain(window.workspace.project, preview, options.name_edit.text())
         except ValueError as error:
             window._show_error(str(error))
             return
@@ -266,8 +269,7 @@ class PreparationActions:
         if as_image:
             window.project_actions._datasets_ready(result)
             window.view.echo_combo.setCurrentIndex(preview.observation)
-            window.view.output_browser.select_object(result.id)
-            options.feedback.setText("Brain extraction applied to the prepared image.")
+            options.feedback.setText("Brain extraction applied to the image.")
         else:
             window.workspace.activate_mask(result[0].id)
             window.display_mask(created=True)

@@ -198,9 +198,7 @@ def preview_source(project, preview):
     return node
 
 
-def publish_brain_image(project, preview, name):
-    if not name.strip():
-        raise ValueError("Enter an output name.")
+def publish_brain_image(project, preview):
     if preview.model != "mindgrab":
         raise ValueError("Only brain extraction can be applied to an image.")
     node = preview_source(project, preview)
@@ -217,12 +215,17 @@ def publish_brain_image(project, preview, name):
             **source.metadata,
             "ProcessingHistory": [
                 *source.metadata.get("ProcessingHistory", []),
-                {**preview.provenance, "operation": operation},
+                {
+                    **preview.provenance,
+                    "operation": operation,
+                    "source_id": node.id,
+                    "source_revision": node.revision,
+                },
             ],
         },
         source_format="Prepared image",
     )
-    return project.add_dataset(acquisition, name, parent_ids=(node.id,), operation=operation)
+    return project.revise(node.id, acquisition, operation)
 
 
 def publish_brain(project, preview, name):

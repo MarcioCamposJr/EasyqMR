@@ -168,7 +168,7 @@ class WorkspaceView(QWidget):
         self._build_acquisition_dock(controller)
         self._build_inspection_dock(controller)
         prepared_dock, self.prepared_browser = self._object_dock(
-            "Prepared images and masks", "preparedDock", "prepared"
+            "Masks", "preparedDock", "prepared"
         )
         sidebars = (
             (prepared_dock, self.prepared_browser),
