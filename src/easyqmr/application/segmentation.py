@@ -5,7 +5,7 @@ from scipy import ndimage
 
 from easyqmr.application.project import ObjectKind
 
-DRAW_TOOLS = ("rectangle", "circle")
+DRAW_TOOLS = ("rectangle", "circle", "freehand")
 
 
 def _largest_region(mask):
@@ -73,9 +73,30 @@ def threshold_mask(acquisition, observation, lower, upper):
     return np.isfinite(volume) & (volume >= lower) & (volume <= upper)
 
 
-def roi_footprint(acquisition, axis, tool, points):
+def _freehand_footprint(shape, points, preview):
+    outline = np.zeros(shape, dtype=bool)
+    if not points:
+        return outline
+    vertices = np.clip(points, 0, np.array(shape) - 1)
+    closed = len(vertices) >= 3 and np.linalg.matrix_rank(vertices - vertices[0]) == 2
+    if not closed and not preview:
+        return outline
+    outline[tuple(vertices.T)] = True
+    starts = vertices if closed else vertices[:-1]
+    ends = np.roll(vertices, -1, axis=0) if closed else vertices[1:]
+    for start, end in zip(starts, ends, strict=True):
+        steps = int(np.max(np.abs(end - start))) + 1
+        line = np.rint(np.linspace(start, end, steps)).astype(int)
+        outline[tuple(line.T)] = True
+    # shortcut: fills every enclosed area, use contour rings if holes must be preserved.
+    return ndimage.binary_fill_holes(outline) if closed else outline
+
+
+def roi_footprint(acquisition, axis, tool, points, *, preview=False):
     axes = [value for value in range(3) if value != axis]
     width, height = (acquisition.shape[value] for value in axes)
+    if tool == "freehand":
+        return _freehand_footprint((width, height), points, preview)
     (x0, y0), (x1, y1) = points
     if tool == "rectangle":
         x0, x1 = sorted((x0, x1))

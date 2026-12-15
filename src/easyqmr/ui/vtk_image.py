@@ -36,9 +36,11 @@ class ImageCanvas(VTKCanvas):
         self.owner = owner
         self.last_position = None
         self.press_position = None
+        self.roi_points = []
 
     def cancel_drag(self):
         self.last_position = self.press_position = None
+        self.roi_points.clear()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -50,6 +52,7 @@ class ImageCanvas(VTKCanvas):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self.cancel_drag()
             self.last_position = self.press_position = event.position()
             if self.owner.mode in DRAW_TOOLS:
                 self._draw_roi(event.position())
@@ -85,11 +88,25 @@ class ImageCanvas(VTKCanvas):
         event.accept()
 
     def _draw_roi(self, position, *, final=False):
-        start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
         end = self.owner.screen_index(position.x(), position.y())
-        if start is not None and end is not None:
-            signal = self.owner.roi_selected if final else self.owner.roi_preview
-            signal.emit(self.owner.mode, (start, end))
+        if end is None:
+            return
+        tool = self.owner.mode
+        if tool == "freehand":
+            if not self.roi_points and position != self.press_position:
+                return
+            if not self.roi_points or end != self.roi_points[-1]:
+                self.roi_points.append(end)
+            elif not final:
+                return
+            points = tuple(self.roi_points)
+        else:
+            start = self.owner.screen_index(self.press_position.x(), self.press_position.y())
+            if start is None:
+                return
+            points = (start, end)
+        signal = self.owner.roi_selected if final else self.owner.roi_preview
+        signal.emit(tool, points)
 
     def wheelEvent(self, event):
         steps = event.angleDelta().y() / 120

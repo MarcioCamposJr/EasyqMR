@@ -97,6 +97,22 @@ def tool_icon(name):
         elif name == "circle":
             painter.drawEllipse(QRectF(4, 4, 16, 16))
             paths = [[(12, 12), (18, 7)]]
+        elif name == "freehand":
+            paths = [
+                [
+                    (5, 14),
+                    (3, 10),
+                    (6, 5),
+                    (11, 6),
+                    (17, 3),
+                    (21, 7),
+                    (18, 13),
+                    (20, 17),
+                    (14, 21),
+                    (8, 18),
+                    (5, 14),
+                ]
+            ]
         elif name in ("dilate", "erode"):
             painter.drawRoundedRect(QRectF(7, 7, 10, 10), 1, 1)
             if name == "dilate":

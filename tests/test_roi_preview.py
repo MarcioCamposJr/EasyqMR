@@ -206,7 +206,11 @@ def test_saved_mask_visibility_follows_the_mask_list(desktop_window, series, qt_
 @pytest.mark.parametrize("all_slices", [False, True])
 @pytest.mark.parametrize(
     ("tool", "points", "area"),
-    [("rectangle", ((0, 0), (2, 1)), 6), ("circle", ((1, 0), (2, 0)), 3)],
+    [
+        ("rectangle", ((0, 0), (2, 1)), 6),
+        ("circle", ((1, 0), (2, 0)), 3),
+        ("freehand", ((0, 0), (2, 0), (0, 1)), 4),
+    ],
 )
 def test_drawing_previews_then_saves_only_on_release(
     desktop_window, series, all_slices, tool, points, area
@@ -266,6 +270,42 @@ def test_circle_mouse_drag_uses_the_press_as_center(desktop_window, series, qt_a
     assert viewer._preview_actor is None
 
 
+def test_freehand_mouse_trace_closes_and_fills_the_contour(desktop_window, qt_app, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from easyqmr.core.acquisition import Acquisition
+
+    window = desktop_window
+    window.show()
+    window.set_acquisition(Acquisition(np.ones((8, 8, 2)), np.eye(4)), "Input")
+    window.view.segmentation_panel.effect_buttons["freehand"].click()
+    qt_app.processEvents()
+    viewer = window.view.source_view
+    monkeypatch.setattr(viewer, "screen_index", lambda x, y: (int(x) // 10, int(y) // 10))
+    left = Qt.MouseButton.LeftButton
+    start = QPoint(10, 10)
+    QTest.mousePress(viewer.canvas, left, pos=start)
+    QTest.mouseMove(viewer.canvas, QPoint(50, 10))
+    assert viewer._preview_actor is not None
+    QTest.mouseRelease(viewer.canvas, left, pos=QPoint(50, 10))
+    assert window.workspace.mask is None
+
+    QTest.mousePress(viewer.canvas, left, pos=start)
+    for x, y in ((5, 1), (5, 5), (3, 5), (3, 3), (1, 3)):
+        QTest.mouseMove(viewer.canvas, QPoint(x * 10, y * 10))
+    assert window.workspace.mask is None
+    preview = window.project_actions.preview_for_plane(2, 1, 0).copy()
+    QTest.mouseRelease(viewer.canvas, left, pos=QPoint(10, 30))
+    expected = np.zeros((8, 8, 2), dtype=bool)
+    expected[1:6, 1:4, :] = True
+    expected[3:6, 4:6, :] = True
+    np.testing.assert_array_equal(window.workspace.mask, expected)
+    np.testing.assert_array_equal(preview, expected[:, :, 1])
+    assert viewer._preview_actor is None
+    assert not viewer.canvas.roi_points
+
+
 def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
     desktop_window, series, tmp_path
 ):
@@ -307,7 +347,7 @@ def test_selecting_saved_roi_restores_its_dataset_plane_slice_and_observation(
     assert scope.currentText() == "All slices"
 
 
-@pytest.mark.parametrize("tool", ["rectangle", "circle"])
+@pytest.mark.parametrize("tool", ["rectangle", "circle", "freehand"])
 def test_escape_cancels_an_in_progress_drawing_before_release(desktop_window, series, tool):
     from PySide6.QtCore import QPointF
 
@@ -316,9 +356,12 @@ def test_escape_cancels_an_in_progress_drawing_before_release(desktop_window, se
     window.view.segmentation_panel.effect_buttons[tool].click()
     viewer = window.view.source_view
     viewer.canvas.press_position = viewer.canvas.last_position = QPointF(10, 10)
+    if tool == "freehand":
+        viewer.canvas.roi_points.extend(((0, 0), (2, 1)))
     viewer.roi_preview.emit(tool, ((0, 0), (2, 1)))
     window.cancel_preview_shortcut.activated.emit()
     assert viewer.canvas.press_position is None
+    assert not viewer.canvas.roi_points
     assert viewer.mode == "cursor"
     assert viewer._preview_actor is None
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []
@@ -343,8 +386,9 @@ def test_scrolling_during_drag_discards_the_draft_instead_of_saving_on_another_s
 
 
 @pytest.mark.skipif(os.environ.get("EASYQMR_RENDER_TESTS") != "1", reason="Requires OpenGL")
+@pytest.mark.parametrize("tool", ["rectangle", "circle", "freehand"])
 def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
-    desktop_window, series, qt_app
+    desktop_window, series, qt_app, tool
 ):
     from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
@@ -356,7 +400,7 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
     window.show()
     window.set_series(series, "Input")
     panel = window.view.segmentation_panel
-    panel.effect_buttons["rectangle"].click()
+    panel.effect_buttons[tool].click()
     qt_app.processEvents()
     viewer = window.view.source_view
     viewer.canvas.render_scene()
@@ -382,7 +426,18 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
 
     before = pixels()
     # Keep picks inside their voxels rather than exactly on an image boundary.
-    start, end = position(1.1, 0.2), position(2.1, 1.1)
+    expected = np.zeros(series.shape, dtype=bool)
+    if tool == "rectangle":
+        points = ((1.1, 0.2), (2.1, 1.1))
+        expected[1:3, :2, :] = True
+    elif tool == "circle":
+        points = ((1.1, 1.1), (2.1, 1.1))
+        expected[:3, 1, :] = True
+    else:
+        points = ((0.1, 0.2), (2.1, 0.2), (2.1, 1.2), (1.1, 1.2), (1.1, 1.8), (0.1, 1.8))
+        expected[:3, :2, :] = True
+        expected[:2, 2, :] = True
+    start, *moves = [position(x, y) for x, y in points]
     QApplication.sendEvent(
         viewer.canvas,
         QMouseEvent(
@@ -394,17 +449,18 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
             Qt.KeyboardModifier.NoModifier,
         ),
     )
-    QApplication.sendEvent(
-        viewer.canvas,
-        QMouseEvent(
-            QEvent.Type.MouseMove,
-            end,
-            end,
-            Qt.MouseButton.NoButton,
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-        ),
-    )
+    for end in moves:
+        QApplication.sendEvent(
+            viewer.canvas,
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                end,
+                end,
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            ),
+        )
     assert viewer._preview_actor is not None
     assert window.workspace.project.items(ObjectKind.SEGMENTATION) == []
     assert np.any(pixels() != before)
@@ -419,8 +475,6 @@ def test_actual_mouse_drag_renders_a_preview_and_saves_the_same_voxels(
             Qt.KeyboardModifier.NoModifier,
         ),
     )
-    expected = np.zeros(series.shape, dtype=bool)
-    expected[1:3, :2, :] = True
     np.testing.assert_array_equal(window.workspace.mask, expected)
     assert viewer._preview_actor is None
     assert viewer._mask_fill is not None

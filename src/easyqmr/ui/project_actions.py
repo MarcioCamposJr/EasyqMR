@@ -352,7 +352,7 @@ class ProjectActions:
             return
         if self.window.view.segmentation_panel.region_scope.currentData() not in (None, axis):
             return
-        footprint = roi_footprint(self.state.acquisition, axis, tool, points)
+        footprint = roi_footprint(self.state.acquisition, axis, tool, points, preview=True)
         self.roi_draft = (axis, self.window.cursor_ijk[axis], footprint)
         self.window.render()
 

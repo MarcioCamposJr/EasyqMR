@@ -72,6 +72,7 @@ class SegmentationPanel(QWidget):
                 ("threshold", "Threshold"),
                 ("rectangle", "Rectangle"),
                 ("circle", "Circle"),
+                ("freehand", "Freehand"),
                 ("brain", "Brainchop"),
                 ("total_segmentation", "TotalSegmentator"),
             ),
@@ -179,6 +180,7 @@ class SegmentationPanel(QWidget):
             "rectangle": "Draw in the selected plane, or in any plane for All slices. "
             "The saved ROI applies to all images in this set.",
             "circle": "Drag from the center to the edge of the circle in the selected plane.",
+            "freehand": "Trace the boundary and release to close and fill the region.",
             "brain": "Generate anatomical labels locally from a 3D T1-weighted MRI, "
             "then review and refine the saved segments.",
             "total_segmentation": "Segment anatomical structures in the current MRI observation.",
