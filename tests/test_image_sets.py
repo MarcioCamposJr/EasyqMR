@@ -38,14 +38,13 @@ def test_inputs_organize_combined_images_under_one_set_without_source_duplicates
     from easyqmr.ui.object_browser import OBSERVATION_ROLE
 
     project, nodes = project_with_set(series)
+    project.add_dataset(Acquisition(series.data[..., 0], series.affine), "Individual image")
     window = desktop_window
     window.project_actions.adopt(project)
     browser = window.view.input_browser
     assert browser.topLevelItemCount() == 1
-    root = browser.topLevelItem(0)
-    assert root.text(0) == "Image sets"
-    assert root.childCount() == 1
-    group = root.child(0)
+    group = browser.topLevelItem(0)
+    assert group.text(0).splitlines()[0] == nodes[-1].name
     assert group.data(0, Qt.ItemDataRole.UserRole) == nodes[-1].id
     assert group.childCount() == len(series.echo_times_ms)
     assert "shared ROIs" in group.text(0)
@@ -55,7 +54,7 @@ def test_inputs_organize_combined_images_under_one_set_without_source_duplicates
         assert child.data(0, Qt.ItemDataRole.UserRole) == nodes[-1].id
         assert child.data(0, OBSERVATION_ROLE) == i
         assert f"{series.echo_times_ms[i]:g} ms" in child.text(0)
-    assert len(project.items(ObjectKind.DATASET)) == len(nodes)
+    assert len(project.items(ObjectKind.DATASET)) == len(nodes) + 1
 
 
 def test_roi_is_shared_across_every_image_when_clicking_children_or_using_navigator(
@@ -73,7 +72,7 @@ def test_roi_is_shared_across_every_image_when_clicking_children_or_using_naviga
     mask = window.workspace.mask.copy()
     cursor = window.cursor_ijk
     browser = window.view.input_browser
-    group = browser.topLevelItem(0).child(0)
+    group = browser.topLevelItem(0)
     for i in range(group.childCount()):
         select_item(browser, group.child(i))
         assert window.workspace.dataset_id == nodes[-1].id
@@ -103,23 +102,21 @@ def test_sets_keep_independent_rois_and_restore_them_when_returning_or_reopening
     window.project_actions.rectangle(0, 0, 1, 1)
     first_mask = window.workspace.mask_id
     browser = window.view.input_browser
-    sets = browser.topLevelItem(0)
-    assert sets.childCount() == 2
-    select_item(browser, sets.child(1))
+    assert browser.topLevelItemCount() == 2
+    select_item(browser, browser.topLevelItem(1))
     assert window.workspace.dataset_id == other.id
     assert window.workspace.mask is None
     window.project_actions.rectangle(2, 0, 3, 1)
     other_mask = window.workspace.mask_id
-    sets = browser.topLevelItem(0)
-    select_item(browser, sets.child(0).child(3))
+    select_item(browser, browser.topLevelItem(0).child(3))
     assert window.workspace.mask_id == first_mask
-    select_item(browser, sets.child(1).child(1))
+    select_item(browser, browser.topLevelItem(1).child(1))
     assert window.workspace.mask_id == other_mask
     restored = load_project(save_project(project, tmp_path / "sets.easyqmr"))
     window.project_actions.adopt(restored)
     assert window.workspace.dataset_id == nodes[-1].id
     assert window.workspace.mask_id == first_mask
-    assert window.view.input_browser.topLevelItem(0).child(0).childCount() == 5
+    assert window.view.input_browser.topLevelItem(0).childCount() == 5
 
 
 def test_quantification_fits_all_echoes_with_the_single_set_roi(desktop_window, series):
@@ -133,7 +130,7 @@ def test_quantification_fits_all_echoes_with_the_single_set_roi(desktop_window, 
     mask = window.workspace.mask.copy()
     window.view.workspace_tabs.setCurrentIndex(1)
     browser = window.view.input_browser
-    group = browser.topLevelItem(0).child(0)
+    group = browser.topLevelItem(0)
     select_item(browser, group.child(4))
     assert window.workspace.mask_id == mask_id
     window.view.confirm_sequence.setChecked(True)
@@ -145,7 +142,7 @@ def test_quantification_fits_all_echoes_with_the_single_set_roi(desktop_window, 
     np.testing.assert_array_equal(result.echo_times_ms, series.echo_times_ms)
     run = project.get(window.workspace.run_id)
     assert {parent.id for parent in run.parents} == {nodes[-1].id, mask_id}
-    group = browser.topLevelItem(0).child(0)
+    group = browser.topLevelItem(0)
     select_item(browser, group.child(1))
     assert window.workspace.analysis is not None
     assert window.workspace.mask_id == mask_id
@@ -163,13 +160,15 @@ def test_reopening_unmasked_fit_does_not_implicitly_use_a_set_roi(desktop_window
     assert window.workspace.mask is None
 
 
-def test_individual_imports_remain_independent_inputs(desktop_window, series):
+def test_individual_imports_remain_available_in_reference_images(desktop_window, series):
     project = Project()
     items = [Acquisition(series.data[..., i], series.affine) for i in range(2)]
     import_acquisitions(project, items, ["Image A", "Image B"])
     window = desktop_window
     window.project_actions.adopt(project)
-    browser = window.view.input_browser
+    assert window.view.input_browser.topLevelItemCount() == 0
+    window.view.workspace_tabs.setCurrentIndex(1)
+    browser = window.view.reference_browser
     assert browser.topLevelItem(0).text(0) == "Individual images"
     batch = browser.topLevelItem(0).child(0)
     assert batch.childCount() == 2

@@ -143,7 +143,8 @@ def test_combining_imported_single_images_then_fitting_preserves_the_originals(
     for i in range(3):
         window.set_acquisition(Acquisition(series.data[..., i], series.affine), f"Echo {i + 1}")
         ids.append(window.workspace.dataset_id)
-    browser = window.view.input_browser
+    window.view.workspace_tabs.setCurrentIndex(1)
+    browser = window.view.reference_browser
     iterator = QTreeWidgetItemIterator(browser)
     while iterator.value():
         item = iterator.value()
@@ -160,16 +161,15 @@ def test_combining_imported_single_images_then_fitting_preserves_the_originals(
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(AcquisitionEditor, "exec", review)
-    window.view.combine_button.click()
+    window.project_actions.combine_selected(browser=browser)
     wait_task(window)
     acquisition = window.workspace.acquisition
     assert acquisition.observation_count == 3
-    assert window.view.input_browser.object_ids() == [window.workspace.dataset_id]
+    assert browser.object_ids() == [window.workspace.dataset_id]
     assert not window.view.combine_button.isEnabled()
     np.testing.assert_array_equal(acquisition.data, series.data[..., :3])
     assert len(window.workspace.project.get(window.workspace.dataset_id).parents) == 3
     assert all(window.workspace.project.get(key).payload.parameters == {} for key in ids)
-    window.view.workspace_tabs.setCurrentIndex(1)
     window.view.confirm_sequence.setChecked(True)
     window.run_analysis()
     wait_task(window)

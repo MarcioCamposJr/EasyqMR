@@ -31,7 +31,8 @@ def test_two_imports_stay_in_separate_named_folders_after_reopening(
     restored = load_project(save_project(project, tmp_path / "two-groups.easyqmr"))
     window = desktop_window
     window.project_actions.adopt(restored)
-    browser = window.view.input_browser
+    window.view.workspace_tabs.setCurrentIndex(1)
+    browser = window.view.reference_browser
     root = browser.topLevelItem(0)
     assert root.text(0) == "Individual images"
     assert root.childCount() == 2
@@ -71,7 +72,8 @@ def test_existing_flat_images_can_be_organized_from_the_current_selection(
         window.set_acquisition(
             Acquisition(series.data[..., i], series.affine), f"training05_{i + 1:02}_t2.nii.gz"
         )
-    browser = window.view.input_browser
+    window.view.workspace_tabs.setCurrentIndex(1)
+    browser = window.view.reference_browser
     group = browser.topLevelItem(0)
     browser.clearSelection()
     for i in range(2):
@@ -96,7 +98,7 @@ def test_inputs_can_reopen_collapsed_image_sets(desktop_window, qt_app, series):
     window.show()
     qt_app.processEvents()
     browser = window.view.input_browser
-    group = browser.topLevelItem(0).child(0)
+    group = browser.topLevelItem(0)
     row = browser.visualItemRect(group)
     arrow = QPoint(row.left() - browser.indentation() // 2, row.center().y())
     QTest.mouseClick(browser.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
@@ -156,13 +158,16 @@ def test_opening_a_different_project_discards_the_previous_tree_selection(deskto
     item = Acquisition(series.data[..., 0], series.affine)
     original = import_acquisitions(old, [item], ["training05_01_t2.nii.gz"])
     window.project_actions.adopt(old)
-    window.view.input_browser.select_object(original[0].id)
+    window.view.workspace_tabs.setCurrentIndex(1)
+    browser = window.view.reference_browser
+    browser.select_object(original[0].id)
     new = Project()
     replacement = import_acquisitions(new, [item], ["training02_01_t2.nii.gz"])
     window.project_actions.adopt(new)
+    window.view.workspace_tabs.setCurrentIndex(1)
     assert window.workspace.dataset_id == replacement[0].id
     assert not window.project_actions.selected_dataset_ids()
-    assert window.view.input_browser.topLevelItem(0).child(0).text(0) == "training02_01_t2"
+    assert browser.topLevelItem(0).child(0).text(0) == "training02_01_t2"
 
 
 @pytest.mark.skipif(os.environ.get("EASYQMR_RENDER_TESTS") != "1", reason="Requires OpenGL")

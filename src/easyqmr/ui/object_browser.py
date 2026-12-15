@@ -77,7 +77,7 @@ class ObjectBrowser(QTreeWidget):
         super().__init__()
         self.role = role
         self.setHeaderLabels(["Object", "State"])
-        self.setColumnWidth(0, {"prepared": 260, "datasets": 210}.get(role, 175))
+        self.setColumnWidth(0, {"prepared": 260, "datasets": 210, "inputs": 210}.get(role, 175))
         size = 72 if role == "prepared" else 16
         self.setIconSize(QSize(size, size))
         self.setRootIsDecorated(True)
@@ -307,7 +307,7 @@ class ObjectBrowser(QTreeWidget):
             set_ids = {node.id for node in sets}
             individual = [node for node in datasets if node.id not in set_ids]
             if sets:
-                group = QTreeWidgetItem(self, ["Image sets"])
+                group = self if self.role == "inputs" else QTreeWidgetItem(self, ["Image sets"])
                 for node in sets:
                     parent = add_node(group, node)
                     count = node.payload.observation_count
@@ -336,7 +336,7 @@ class ObjectBrowser(QTreeWidget):
                                 child, 0, QItemSelectionModel.SelectionFlag.NoUpdate
                             )
                         child.setSelected((node.id, observation) in selected)
-            if individual:
+            if individual and self.role != "inputs":
                 group = QTreeWidgetItem(self, ["Individual images"])
                 batches = {}
                 for node in individual:
@@ -383,7 +383,7 @@ class ObjectBrowser(QTreeWidget):
                     group = QTreeWidgetItem(self, ["Prepared images"])
                     for node in prepared:
                         add_node(group, node)
-            if self.role in ("datasets", "regions"):
+            if self.role in ("inputs", "datasets", "regions"):
                 add_datasets()
             if self.role in ("prepared", "regions", "results"):
                 kind, title = (

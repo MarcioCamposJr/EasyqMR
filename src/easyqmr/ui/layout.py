@@ -203,7 +203,7 @@ class WorkspaceView(QWidget):
         layout.addWidget(self.import_panel)
         self.inputs_heading = label("Inputs", "section")
         layout.addWidget(self.inputs_heading)
-        self.project_browser = self._object_browser("datasets")
+        self.project_browser = self._object_browser("inputs")
         self.project_browser.setMinimumHeight(self.project_browser.minimumSizeHint().height())
         self.project_browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         layout.addWidget(self.project_browser, 2)
