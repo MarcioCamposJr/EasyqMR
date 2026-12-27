@@ -39,7 +39,15 @@ def qt_app():
 
     app = qt.QApplication.instance() or qt.QApplication([])
     configure_theme(app)
-    return app
+    with pytest.MonkeyPatch.context() as patch:
+        if os.environ.get("EASYQMR_NO_OPENGL") == "1":
+            from easyqmr.ui.vtk_canvas import VTKCanvas
+
+            # Qt offscreen alone cannot provide a reliable VTK context on hosted runners.
+            patch.setattr(VTKCanvas, "Initialize", lambda self: None, raising=False)
+            patch.setattr(VTKCanvas, "paintEvent", lambda self, event: None)
+            patch.setattr(VTKCanvas, "render_scene", lambda self: None)
+        yield app
 
 
 @pytest.fixture
