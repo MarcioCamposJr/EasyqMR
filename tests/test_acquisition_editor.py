@@ -274,8 +274,11 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
         assert dialog.observation_order == [(0, 0), (1, 0)]
         assert not dialog.combine_check.isHidden()
         assert dialog.combine_check.isEnabled()
+        assert dialog.name_label.text() == "Image set name"
+        assert dialog.name_edit.text() == "echo"
         if not combine:
             dialog.combine_check.click()
+            assert dialog.name_label.text() == "Import group name"
         for index, echo_time in enumerate(series.echo_times_ms[:2]):
             dialog.image_list.setCurrentRow(index)
             set_field(dialog, "EchoTime", echo_time)

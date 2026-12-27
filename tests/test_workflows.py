@@ -22,7 +22,7 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     assert np.count_nonzero(window.workspace.mask) == 6 * series.shape[2]
     prepared = window.view.output_browser
     selected_mask = prepared.currentItem()
-    preview_size = window.view.output_browser.iconSize()
+    assert window.view.import_panel.isVisibleTo(window)
     window.view.workspace_tabs.setCurrentIndex(1)
     assert window.workspace.mask_id == mask_id
     browser = window.view.input_browser
@@ -30,7 +30,8 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     masks = browser.topLevelItem(0)
     mask = masks.child(0)
     assert masks.text(0) == "Segmentations"
-    assert browser.iconSize() == preview_size
+    assert not window.view.import_panel.isVisibleTo(window)
+    assert window.view.clear_mask_button.isVisibleTo(window)
     assert mask.data(0, Qt.ItemDataRole.UserRole) == mask_id
     assert browser.currentItem() is mask is selected_mask
     window.view.clear_mask_button.click()
@@ -50,6 +51,8 @@ def test_preparation_quantification_analysis_share_real_objects(desktop_window, 
     assert len(project.items(ObjectKind.MAP)) == 5
     assert window.workspace.analysis.report["model_id"] == model_id
     window.view.workspace_tabs.setCurrentIndex(2)
+    assert window.view.inspection_tabs.currentWidget() is window.view.reference_tab
+    assert window.view.analyze_button.isVisibleTo(window)
     window.project_actions.analyze()
     wait_task(window)
     results = project.items(ObjectKind.RESULT)
@@ -172,20 +175,6 @@ def test_new_project_clears_prior_images_and_regional_results(desktop_window, se
     assert window.view.distribution_view.unit_combo.count() == 0
     assert window.view.distribution_view.chart.GetNumberOfPlots() == 0
     assert not window.view.run_button.isEnabled()
-
-
-def test_acquisition_planes_share_a_physical_cursor(desktop_window, series):
-    window = desktop_window
-    window.set_series(series, "Input")
-    window.view.layout_combo.setCurrentIndex(0)
-    window.select_plane_voxel(0, 2, 0)
-    assert window.cursor_ijk == (2, 2, 0)
-    assert window.cursor_ijk[2] == 0
-    window.step_plane(0, -1)
-    assert window.cursor_ijk == (1, 2, 0)
-    world = (series.affine @ [*window.cursor_ijk, 1])[:3]
-    assert window.view.plane_i_view.world_index(world) == (2, 0)
-    assert window.view.plane_j_view.world_index(world) == (1, 0)
 
 
 def test_a_run_can_be_reopened_after_its_map_objects_are_removed(desktop_window, series):

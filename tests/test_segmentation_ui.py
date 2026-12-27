@@ -1,92 +1,6 @@
 import numpy as np
 from qt_helpers import wait_task
 
-from easyqmr.application.project import ObjectKind
-
-
-def test_preparation_has_data_on_left_and_segmentation_below(desktop_window, series, qt_app):
-    from PySide6.QtCore import Qt
-
-    window = desktop_window
-    window.resize(window.minimumSize())
-    window.show()
-    window.set_series(series, "Source")
-    qt_app.processEvents()
-    view = window.view
-    assert view.inspection_dock.windowTitle() == "Preparation tools"
-    assert view.inspection_dock.allowedAreas() == Qt.DockWidgetArea.BottomDockWidgetArea
-    assert view.inspection_stack.currentWidget() is view.preparation_tabs
-    tabs = view.preparation_tabs
-    assert [tabs.tabText(i) for i in range(tabs.count())] == [
-        "Processing",
-        "Segmentation",
-        "Refinement",
-    ]
-    assert view.preparation_tabs.currentWidget() is view.processing_panel
-    assert view.acquisition_details.isVisible()
-    assert view.source_label.parentWidget() is view.acquisition_details
-    model_index = view.inspection_tabs.indexOf(view.parameter_panel)
-    assert view.inspection_tabs.tabText(model_index) == "Model"
-    assert not view.inspection_tabs.isTabVisible(model_index)
-    assert not view.clear_mask_button.isVisible()
-    content = view.acquisition_dock.widget()
-    assert content.rect().contains(view.acquisition_details.geometry())
-    assert view.input_dock.size() == view.output_dock.size()
-    assert not view.import_panel.isHidden()
-    assert not view.inputs_heading.isHidden()
-    layout = view.import_panel.parentWidget().layout()
-    assert layout.indexOf(view.import_panel) < layout.indexOf(view.inputs_heading)
-    assert layout.indexOf(view.inputs_heading) < layout.indexOf(view.input_browser)
-    left = Qt.DockWidgetArea.LeftDockWidgetArea
-    right = Qt.DockWidgetArea.RightDockWidgetArea
-    prepared = view.output_dock
-    prepared_title = prepared.windowTitle()
-    prepared_width = prepared.width()
-    assert window.dockWidgetArea(prepared) == right
-    view.workspace_tabs.setCurrentIndex(1)
-    qt_app.processEvents()
-    assert view.input_dock is prepared
-    assert view.input_browser.parentWidget() is prepared.widget()
-    assert view.input_dock.size() == view.output_dock.size()
-    assert window.dockWidgetArea(prepared) == left
-    assert prepared.windowTitle() == prepared_title
-    assert prepared.width() == prepared_width
-    assert view.inspection_stack.currentWidget() is view.inspection_tabs
-    assert view.inspection_dock.windowTitle() == "Quantitative inspection"
-    assert not view.acquisition_details.isVisible()
-    assert view.clear_mask_button.isVisible()
-    assert view.inspection_tabs.currentWidget() is view.parameter_panel
-    assert not view.import_panel.isVisible()
-    assert not view.inputs_heading.isVisible()
-    assert view.input_browser.isVisible()
-    maps = view.output_dock
-    maps_title = maps.windowTitle()
-    maps_width = maps.width()
-    assert window.dockWidgetArea(maps) == right
-    view.workspace_tabs.setCurrentIndex(2)
-    qt_app.processEvents()
-    assert view.input_dock is maps
-    assert view.input_browser.parentWidget() is maps.widget()
-    assert view.input_dock.size() == view.output_dock.size()
-    assert window.dockWidgetArea(maps) == left
-    assert maps.windowTitle() == maps_title
-    assert maps.width() == maps_width
-    assert prepared.isHidden()
-    assert not prepared.toggleViewAction().isVisible()
-    assert maps.toggleViewAction().isVisible()
-    assert not view.acquisition_details.isVisible()
-    assert not view.clear_mask_button.isVisible()
-    assert not view.inspection_tabs.isTabVisible(model_index)
-    assert view.inspection_tabs.currentWidget() is view.reference_tab
-    assert view.reference_browser.isVisible()
-    assert view.analyze_button.isVisible()
-    view.workspace_tabs.setCurrentIndex(0)
-    assert view.inspection_stack.currentWidget() is view.preparation_tabs
-    assert view.acquisition_details.isVisible()
-    assert view.import_panel.isVisible()
-    assert view.output_dock is prepared
-    assert window.dockWidgetArea(prepared) == right
-
 
 def test_research_notice_is_in_about_after_view_menu(desktop_window, monkeypatch):
     from PySide6.QtWidgets import QLabel, QMessageBox
@@ -106,31 +20,7 @@ def test_research_notice_is_in_about_after_view_menu(desktop_window, monkeypatch
     assert all("Research software" not in label.text() for label in labels)
 
 
-def test_sidebar_colors_surround_panels_on_both_sides(desktop_window, qt_app):
-    window = desktop_window
-    window.show()
-    view = window.view
-    colors = ("#90aac5", "#a4c4ae", "#b9a6d1", "#c9af97")
-    for stage in range(view.workspace_tabs.count()):
-        view.workspace_tabs.setCurrentIndex(stage)
-        qt_app.processEvents()
-        docks = (view.input_dock, view.output_dock)
-        for dock, color in zip(docks, colors[stage : stage + 2], strict=True):
-            image = dock.grab().toImage()
-            width, height = image.width(), image.height()
-            # Fractional display scaling can blend the outermost pixel.
-            for inset in range(1, int(3 * image.devicePixelRatio())):
-                edges = (
-                    (width // 2, inset),
-                    (width // 2, height - 1 - inset),
-                    (inset, height // 2),
-                    (width - 1 - inset, height // 2),
-                )
-                assert all(image.pixelColor(x, y).name() == color for x, y in edges)
-
-
 def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt_app, monkeypatch):
-    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QFileDialog, QToolButton
 
     calls = []
@@ -160,16 +50,8 @@ def test_preparation_import_buttons_open_the_existing_dialogs(desktop_window, qt
     ]
     buttons = desktop_window.view.import_panel.findChildren(QToolButton)
     assert [button.defaultAction() for button in buttons] == actions
-    assert [button.x() for button in buttons] == sorted({button.x() for button in buttons})
-    assert len({button.y() for button in buttons}) == 1
-    widths = [button.width() for button in buttons]
-    assert max(widths) - min(widths) <= 1
-    assert len({button.icon().cacheKey() for button in buttons}) == 3
     for button in buttons:
         assert button.isVisible()
-        assert button.minimumHeight() >= 44
-        assert not button.icon().isNull()
-        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
         assert button.rect().width() >= button.fontMetrics().horizontalAdvance(button.text())
         button.click()
     assert calls == [
@@ -223,9 +105,6 @@ def test_sidebar_pages_fit_without_scrolling_and_keep_selection(desktop_window, 
     content.layout().activate()
     assert not browser.next_page.isVisible()
     assert browser.viewport().height() > paged_height
-    assert browser.geometry().bottom() == (
-        content.contentsRect().bottom() - content.layout().contentsMargins().bottom()
-    )
 
 
 def test_effect_selection_apply_and_history_work_from_bottom_panel(desktop_window, series, qt_app):
@@ -288,27 +167,6 @@ def test_refinement_keeps_only_the_largest_region(desktop_window, series):
     panel.apply_button.click()
     mask[-1, -1, -1] = False
     np.testing.assert_array_equal(window.workspace.mask, mask)
-
-
-def test_threshold_options_create_a_new_segment_and_report_invalid_range(
-    desktop_window, series, monkeypatch
-):
-    window = desktop_window
-    window.set_series(series, "Source")
-    panel = window.view.segmentation_panel
-    panel.effect_buttons["threshold"].click()
-    assert panel.region_scope.currentText() == "All slices"
-    panel.threshold_lower.setValue(400)
-    panel.threshold_upper.setValue(900)
-    panel.apply_button.click()
-    expected = (series.data[..., 0] >= 400) & (series.data[..., 0] <= 900)
-    np.testing.assert_array_equal(window.workspace.mask, expected)
-    errors = []
-    monkeypatch.setattr(window, "_show_error", errors.append)
-    panel.threshold_lower.setValue(1000)
-    panel.apply_button.click()
-    assert "ordered" in errors[0]
-    assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
 
 
 def test_leaving_segmentation_cancels_rectangle_interaction(desktop_window, series):

@@ -27,6 +27,7 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(
         window.view.map_combo.setCurrentIndex(index)
         qt_app.processEvents()
     assert "QUALITY CONTROL" in window.view.report_view.toPlainText()
+    assert window.view.min_t2.locale().decimalPoint() == "."
     window.view.threshold.setValue(10)
     assert window.workspace.analysis is None
     assert not window.export_action.isEnabled()
@@ -96,13 +97,6 @@ def test_failure_recovers_controls(desktop_window, monkeypatch):
     assert window.import_nifti_action.isEnabled()
 
 
-def test_english_ui_and_numeric_locale(desktop_window):
-    window = desktop_window
-    assert window.view.run_button.text() == "Fit T2"
-    assert window.import_nifti_action.text() == "Import NIfTI…"
-    assert window.view.min_t2.locale().decimalPoint() == "."
-
-
 def test_linked_navigation_and_display_changes_preserve_data(desktop_window, series):
     window = desktop_window
     from easyqmr.application.analysis import analyze
@@ -126,15 +120,6 @@ def test_linked_navigation_and_display_changes_preserve_data(desktop_window, ser
     np.testing.assert_array_equal(series.data, original)
     window.reset_levels()
     assert source.lut.GetRange() != levels
-
-
-def test_world_pick_uses_actual_slice_affine(desktop_window, series):
-    window = desktop_window
-    window.set_series(series, "Synthetic test")
-    z = window.cursor_ijk[2]
-    world = (series.affine @ [1, 2, z, 1])[:3]
-    window.view.source_view.pick_world(world)
-    assert window.selected == (1, 2)
 
 
 @pytest.mark.skipif(

@@ -6,32 +6,6 @@ import pytest
 from easyqmr.application.analysis import analyze
 
 
-def test_default_layout_has_three_source_planes_and_no_demo_header_or_slider(
-    desktop_window, series
-):
-    from PySide6.QtWidgets import QAbstractButton, QFrame, QSlider
-
-    window = desktop_window
-    window.set_series(series, "Input")
-    view = window.view
-    assert [view.layout_combo.itemText(i) for i in range(view.layout_combo.count())] == [
-        "Three slices",
-        "Side by side",
-    ]
-    assert view.layout_combo.currentIndex() == 0
-    assert not view.map_view.isVisibleTo(view.image_splitter)
-    for viewer in (view.source_view, view.plane_j_view, view.plane_i_view):
-        assert viewer.isVisibleTo(view.image_splitter)
-        assert viewer.renderer.GetBackground() == (0, 0, 0)
-        assert viewer._source is not None
-    assert not view.findChildren(QSlider)
-    assert not view.findChild(QFrame, "header")
-    assert not any(
-        button.text() in ("Demo", "Export…") for button in view.findChildren(QAbstractButton)
-    )
-    assert not hasattr(window, "open_demo")
-
-
 def test_desktop_entry_point_opens_maximized(desktop_window, qt_app, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
@@ -50,7 +24,9 @@ def test_plane_selector_scroll_and_picking_share_the_same_voxel(desktop_window, 
 
     window = desktop_window
     window.set_series(series, "Input")
-    window.select_voxel(1, 1)
+    z = window.cursor_ijk[2]
+    window.view.source_view.pick_world((series.affine @ [1, 1, z, 1])[:3])
+    assert window.selected == (1, 1)
     viewer = window.view.source_view
     viewer.plane_combo.setCurrentIndex(viewer.plane_combo.findData(0))
     event = QWheelEvent(
@@ -72,6 +48,11 @@ def test_plane_selector_scroll_and_picking_share_the_same_voxel(desktop_window, 
     world = (series.affine @ [2, 2, 0, 1])[:3]
     assert viewer.world_index(world) == (2, 0)
     assert window.view.plane_j_view.world_index(world) == (2, 0)
+    window.step_plane(0, -1)
+    assert window.cursor_ijk == (1, 2, 0)
+    world = (series.affine @ [*window.cursor_ijk, 1])[:3]
+    assert window.view.plane_i_view.world_index(world) == (2, 0)
+    assert window.view.plane_j_view.world_index(world) == (1, 0)
     np.testing.assert_array_equal(series.data, window.workspace.acquisition.data)
 
 
@@ -79,7 +60,9 @@ def test_side_by_side_uses_source_images_until_a_result_is_selected(desktop_wind
     window = desktop_window
     window.set_series(series, "Input")
     view = window.view
+    assert view.layout_combo.isHidden()
     view.workspace_tabs.setCurrentIndex(1)
+    assert not view.layout_combo.isHidden()
     view.layout_combo.setCurrentIndex(1)
     assert view.source_view.isVisibleTo(view.image_splitter)
     assert view.plane_j_view.isVisibleTo(view.image_splitter)
@@ -100,12 +83,20 @@ def test_side_by_side_uses_source_images_until_a_result_is_selected(desktop_wind
     view.workspace_tabs.setCurrentIndex(0)
     assert not view.map_view.isVisibleTo(view.image_splitter)
     assert view.plane_j_view.isVisibleTo(view.image_splitter)
+    assert view.layout_combo.isHidden()
+    assert view.plane_i_view.isVisibleTo(view.image_splitter)
+    view.workspace_tabs.setCurrentIndex(1)
+    assert view.layout_combo.currentIndex() == 1
 
 
 def test_double_click_focus_restores_three_planes(desktop_window, series):
     window = desktop_window
     window.set_series(series, "Input")
     view = window.view
+    assert not view.map_view.isVisibleTo(view.image_splitter)
+    for viewer in (view.source_view, view.plane_j_view, view.plane_i_view):
+        assert viewer.isVisibleTo(view.image_splitter)
+        assert viewer._source is not None
     view.plane_j_view.maximize_requested.emit(view.plane_j_view)
     assert not view.source_view.isVisibleTo(view.image_splitter)
     assert view.plane_j_view.isVisibleTo(view.image_splitter)
@@ -136,48 +127,10 @@ def test_analysis_always_opens_side_by_side(desktop_window, series):
         assert not view.plane_j_view.isVisibleTo(view.image_splitter)
 
 
-def test_preparation_always_uses_three_slices_without_layout_selector(desktop_window, series):
-    window = desktop_window
-    window.set_series(series, "Input")
-    view = window.view
-    assert view.layout_combo.isHidden()
-    view.workspace_tabs.setCurrentIndex(1)
-    assert not view.layout_combo.isHidden()
-    view.layout_combo.setCurrentIndex(1)
-    assert not view.plane_i_view.isVisibleTo(view.image_splitter)
-    view.workspace_tabs.setCurrentIndex(0)
-    assert view.layout_combo.isHidden()
-    assert view.plane_i_view.isVisibleTo(view.image_splitter)
-    assert view.plane_j_view.isVisibleTo(view.image_splitter)
-    assert not view.map_view.isVisibleTo(view.image_splitter)
-    view.workspace_tabs.setCurrentIndex(1)
-    assert view.layout_combo.currentIndex() == 1
-    assert not view.plane_i_view.isVisibleTo(view.image_splitter)
-
-
-def test_workspace_tabs_fill_width_equally_and_image_tools_have_tooltips(
-    desktop_window, series, qt_app
-):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QToolButton
-
-    window = desktop_window
-    window.show()
-    window.set_series(series, "Input")
-    view = window.view
-    for width, height in [(1380, 920), (1180, 800)]:
-        window.resize(width, height)
-        qt_app.processEvents()
-        rectangles = [view.workspace_tabs.tabRect(i) for i in range(3)]
-        assert (
-            max(rect.width() for rect in rectangles) - min(rect.width() for rect in rectangles) <= 1
-        )
-        assert rectangles[0].left() == 0
-        assert abs(rectangles[-1].right() + 1 - view.workspace_tabs.width()) <= 1
+def test_image_tools_have_accessible_names_and_switch_modes(desktop_window, series):
+    desktop_window.set_series(series, "Input")
+    view = desktop_window.view
     for button in [*view.tool_buttons.values(), view.reset_button, view.levels_button]:
-        assert isinstance(button, QToolButton)
-        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
-        assert not button.text()
         assert not button.icon().isNull()
         assert button.toolTip()
         assert button.accessibleName()

@@ -9,7 +9,7 @@ from easyqmr.io.project import load_project, save_project
 
 @pytest.mark.parametrize("axis", [None, 0, 1, 2])
 def test_threshold_preview_matches_saved_scope_and_does_not_publish_objects(
-    desktop_window, series, axis
+    desktop_window, series, axis, monkeypatch
 ):
     window = desktop_window
     window.set_series(series, "Input")
@@ -42,6 +42,13 @@ def test_threshold_preview_matches_saved_scope_and_does_not_publish_objects(
     assert window.view.source_view._preview_actor is None
     assert window.view.source_view._mask_actor is not None
     np.testing.assert_array_equal(series.data, window.workspace.acquisition.data)
+    if axis is None:
+        errors = []
+        monkeypatch.setattr(window, "_show_error", errors.append)
+        panel.threshold_lower.setValue(1300)
+        panel.apply_button.click()
+        assert "ordered" in errors[0]
+        assert len(window.workspace.project.items(ObjectKind.SEGMENTATION)) == 1
 
 
 def test_threshold_slider_drags_both_bounds_and_updates_the_preview(desktop_window, qt_app):
