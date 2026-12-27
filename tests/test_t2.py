@@ -43,12 +43,12 @@ def test_mask_threshold_and_bad_signals(echo_times):
     assert np.isnan(result.t2_ms[result.status != FitStatus.VALID]).all()
 
 
-@pytest.mark.parametrize("bad", [0, -1, np.inf, np.nan])
-def test_invalid_voxel_does_not_abort_valid_neighbors(echo_times, bad):
-    data = np.tile(signal_model(echo_times, 100, 80)[:, None], (1, 2))
-    data[2, 0] = bad
+def test_invalid_voxels_do_not_abort_valid_neighbors(echo_times):
+    data = np.tile(signal_model(echo_times, 100, 80)[:, None], (1, 5))
+    data[2, :4] = [0, -1, np.inf, np.nan]
     result = fit_t2(data, echo_times)
-    assert result.status.tolist() == [FitStatus.INVALID_SIGNAL, FitStatus.VALID]
+    assert result.status.tolist() == [FitStatus.INVALID_SIGNAL] * 4 + [FitStatus.VALID]
+    assert result.t2_ms[-1] == pytest.approx(80)
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,18 @@ def test_rejects_invalid_protocol(times):
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"min_t2_ms": 0}, {"max_t2_ms": 0.01}, {"signal_threshold": -1}, {"max_t2_ms": np.inf}],
+    [
+        {"min_t2_ms": 0},
+        {"max_t2_ms": 0.01},
+        {"signal_threshold": -1},
+        {"max_t2_ms": np.inf},
+        {"loss": "unknown"},
+        {"max_nfev": 0},
+        {"max_nfev": True},
+        {"initial_t2_ms": 6000},
+        {"initial_s0": -1},
+        {"robust_scale": 0},
+    ],
 )
 def test_rejects_invalid_options(kwargs):
     with pytest.raises(ValueError):

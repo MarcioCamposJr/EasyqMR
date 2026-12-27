@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from easyqmr.application.fitting import fit_acquisition, probe_signal
 from easyqmr.core.acquisition import Acquisition
@@ -44,19 +43,3 @@ def test_robust_loss_reduces_effect_of_an_outlier(echo_times):
         data[:, None], echo_times, options=FitOptions(loss="soft_l1", robust_scale=0.02)
     )
     assert abs(robust.t2_ms.item() - 80) < abs(ordinary.t2_ms.item() - 80)
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"loss": "unknown"},
-        {"max_nfev": 0},
-        {"max_nfev": True},
-        {"initial_t2_ms": 6000},
-        {"initial_s0": -1},
-        {"robust_scale": 0},
-    ],
-)
-def test_invalid_solver_options_are_rejected(kwargs):
-    with pytest.raises(ValueError):
-        FitOptions(**kwargs)

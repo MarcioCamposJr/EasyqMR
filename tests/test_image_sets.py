@@ -1,4 +1,5 @@
 import numpy as np
+from qt_helpers import wait_task
 
 from easyqmr.application.acquisitions import import_acquisitions
 from easyqmr.application.analysis import analyze
@@ -120,7 +121,6 @@ def test_sets_keep_independent_rois_and_restore_them_when_returning_or_reopening
 
 
 def test_quantification_fits_all_echoes_with_the_single_set_roi(desktop_window, series):
-    from test_workflows import wait_task
 
     project, nodes = project_with_set(series)
     window = desktop_window

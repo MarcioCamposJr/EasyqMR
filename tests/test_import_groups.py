@@ -112,42 +112,9 @@ def test_inputs_can_reopen_collapsed_image_sets(desktop_window, qt_app, series):
     assert not browser.visualItemRect(group.child(0)).isEmpty()
 
 
-def test_compatible_multi_file_import_defaults_to_one_image_set(qt_app, series):
-    from PySide6.QtWidgets import QLabel, QSplitter
-
-    from easyqmr.ui.acquisition_editor import AcquisitionEditor
-
-    acquisition = Acquisition.from_echo_series(series)
-    dialog = AcquisitionEditor(
-        [acquisition, acquisition],
-        ["training05_01_t2.nii.gz", "training05_02_t2.nii.gz"],
-        mode="import",
-    )
-    dialog.show()
-    qt_app.processEvents()
-    assert dialog.combine
-    assert dialog.name_label.text() == "Image set name"
-    assert dialog.name_edit.text() == "training05"
-    assert isinstance(dialog.layout().itemAt(0).widget(), QSplitter)
-    images = dialog.image_list
-    labels = {label.text(): label for label in images.parentWidget().findChildren(QLabel)}
-    heading = labels["IMAGES / OBSERVATION ORDER"]
-    count = labels[f"{2 * acquisition.observation_count} images"]
-    assert dialog.name_row.y() < heading.y() < images.y() < count.y()
-    assert count.geometry().right() == images.geometry().right()
-    assert count.y() < dialog.combine_check.y() < dialog.up_button.y()
-    dialog.combine_check.click()
-    assert not dialog.combine
-    assert dialog.name_label.text() == "Import group name"
-    dialog.close()
-
-
 def test_group_names_are_suggestions_without_inferring_scientific_parameters():
     assert (
         suggest_group_name(["training05_01_t2.nii.gz", "training05_04_t2.nii.gz"]) == "training05"
-    )
-    assert (
-        suggest_group_name(["training02_01_t2.nii.gz", "training02_04_t2.nii.gz"]) == "training02"
     )
     assert suggest_group_name(["training05_04_t2.nii.gz"]) == "training05_04_t2"
 

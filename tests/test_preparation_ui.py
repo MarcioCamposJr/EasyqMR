@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import nibabel as nib
 import numpy as np
 import pytest
+from qt_helpers import wait_task
 from test_brain import fake_engine
-from test_workflows import wait_task
 
 from easyqmr.application.project import ObjectKind, Project
 from easyqmr.core.acquisition import Acquisition
