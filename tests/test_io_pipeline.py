@@ -78,14 +78,41 @@ def test_export_rolls_back_on_failure(tmp_path, series, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_complex_inputs_are_rejected_before_real_conversion(tmp_path, series):
+    path = tmp_path / "complex.nii"
+    image = nib.Nifti1Image(series.data.astype(complex) + 1j, series.affine)
+    image.header.set_xyzt_units("mm")
+    nib.save(image, path)
+    with pytest.raises(ValueError, match="Complex"):
+        load_acquisition(path)
+    with pytest.raises(ValueError, match="Complex"):
+        load_nifti(path, series.echo_times_ms)
+    with pytest.raises(ValueError, match="Complex"):
+        load_mask(path, series)
+
+
 def test_mask_requires_binary_values_and_matching_affine(tmp_path, series):
     path = tmp_path / "mask.nii.gz"
-    nib.save(nib.Nifti1Image(np.ones(series.shape), series.affine), path)
+    image = nib.Nifti1Image(np.ones(series.shape), series.affine)
+    image.header.set_xyzt_units("meter")
+    nib.save(image, path)
+    with pytest.raises(ValueError, match="units"):
+        load_mask(path, series)
+    image.header.set_xyzt_units("mm")
+    image.set_sform(None, code=0)
+    image.set_qform(None, code=0)
+    nib.save(image, path)
+    with pytest.raises(ValueError, match="qform"):
+        load_mask(path, series)
+    image.set_sform(series.affine, code=1)
+    nib.save(image, path)
     assert load_mask(path, series).all()
-    nib.save(nib.Nifti1Image(np.full(series.shape, 0.5), series.affine), path)
+    image.get_fdata()[:] = 0.5
+    nib.save(image, path)
     with pytest.raises(ValueError, match="binary"):
         load_mask(path, series)
-    nib.save(nib.Nifti1Image(np.ones(series.shape), np.eye(4)), path)
+    image.set_sform(np.eye(4), code=1)
+    nib.save(image, path)
     with pytest.raises(ValueError, match="affine"):
         load_mask(path, series)
 

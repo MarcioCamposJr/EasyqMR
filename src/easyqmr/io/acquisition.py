@@ -3,20 +3,16 @@
 import json
 from pathlib import Path
 
-import nibabel as nib
 import numpy as np
 
 from easyqmr.core.acquisition import PARAMETERS, Acquisition
 from easyqmr.io.nifti import sidecar_path
+from easyqmr.io.series import load_spatial_nifti
 
 
 def load_acquisition(path, parameters=None):
     path = Path(path)
-    image = nib.load(str(path))
-    if image.header.get_xyzt_units()[0] != "mm":
-        raise ValueError("NIfTI spatial units must be millimeters.")
-    if not int(image.header["qform_code"]) and not int(image.header["sform_code"]):
-        raise ValueError("A qform or sform is required; geometry is never invented.")
+    image = load_spatial_nifti(path)
     metadata, sources = {}, [path]
     sidecar = sidecar_path(path)
     if sidecar.is_file():
