@@ -58,6 +58,31 @@ def test_batch_combination_keeps_inputs_and_explicit_observation_order(series):
     assert nodes[-1].payload.metadata["ObservationSources"][0]["label"] == f"Echo {len(echoes) - 1}"
 
 
+@pytest.mark.parametrize("model", ["mono_t2", "mono_t2star"])
+@pytest.mark.parametrize(
+    "key", ["RepetitionTime", "FlipAngle", "BValue", "InversionTime", "TriggerTime", "SpinLockTime"]
+)
+def test_missing_parameter_does_not_hide_conflicting_known_values(series, model, key):
+    echoes = individual_echoes(series)
+    for i in (0, 2):
+        echoes[i] = replace(echoes[i], parameters={**echoes[i].parameters, key: [10 + i]})
+    combined = combine_acquisitions(echoes)
+    with pytest.raises(ValueError, match="requires constant"):
+        fit_acquisition(combined, model)
+    rows = parameter_rows(combined)
+    rows[2][key] = 10
+    corrected = edit_parameters(combined, rows)
+    assert key not in corrected.parameters
+    assert np.isfinite(fit_acquisition(corrected, model).result.t2_ms).all()
+
+
+def test_invalid_observation_rows_cannot_bypass_protocol_validation(series):
+    source = Acquisition.from_echo_series(series)
+    rows = [{"RepetitionTime": "unknown"}] * source.observation_count
+    with pytest.raises(ValueError, match="RepetitionTime"):
+        replace(source, metadata={"ObservationParameters": rows}).echo_series()
+
+
 def test_partial_parameters_are_preserved_without_guessing_missing_values(series):
     echoes = individual_echoes(series)[:3]
     echoes[1] = replace(echoes[1], parameters={})

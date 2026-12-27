@@ -114,6 +114,11 @@ class Acquisition:
         times = self.parameters.get("EchoTime")
         if times is None:
             raise ValueError("T2 fitting requires explicit echo times in milliseconds.")
+        rows = self.metadata.get("ObservationParameters", [])
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid observation parameter rows.")
+        if rows and len(rows) != self.observation_count:
+            raise ValueError("Observation parameter metadata does not match the image count.")
         for key in (
             "InversionTime",
             "TriggerTime",
@@ -123,7 +128,12 @@ class Acquisition:
             "BValue",
         ):
             values = self.parameters.get(key)
-            if values is not None and not np.allclose(values, values[0]):
+            if values is None:
+                # Combined acquisitions keep incomplete columns only in the observation rows.
+                values = [row[key] for row in rows if row.get(key) is not None]
+                if any(not isinstance(v, (int, float)) or not np.isfinite(v) for v in values):
+                    raise ValueError(f"{key} must contain finite numeric values.")
+            if len(values) and not np.allclose(values, values[0]):
                 raise ValueError(f"T2/T2* fitting requires constant {PARAMETERS[key][0].lower()}.")
         return EchoSeries(self.observations, self.affine, times, self.sources, self.source_format)
 
