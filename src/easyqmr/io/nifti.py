@@ -3,10 +3,9 @@
 import json
 from pathlib import Path
 
-import nibabel as nib
 import numpy as np
 
-from .series import EchoSeries
+from .series import EchoSeries, load_spatial_nifti
 
 
 def sidecar_path(path: Path) -> Path:
@@ -17,11 +16,7 @@ def sidecar_path(path: Path) -> Path:
 def load_nifti(path: str | Path, echo_times_ms=None) -> EchoSeries:
     """Read 4D NIfTI; JSON EchoTime array uses seconds, explicit input uses ms."""
     path = Path(path)
-    image = nib.load(str(path))
-    if image.header.get_xyzt_units()[0] != "mm":
-        raise ValueError("NIfTI spatial units must be explicitly set to millimeters (mm).")
-    if int(image.header["qform_code"]) == 0 and int(image.header["sform_code"]) == 0:
-        raise ValueError("NIfTI must define a qform or sform; unknown geometry is not accepted.")
+    image = load_spatial_nifti(path)
     sources = [path]
     if echo_times_ms is None:
         sidecar = sidecar_path(path)
