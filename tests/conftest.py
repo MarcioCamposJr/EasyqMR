@@ -43,7 +43,7 @@ def qt_app():
         if os.environ.get("EASYQMR_NO_OPENGL") == "1":
             from easyqmr.ui.vtk_canvas import VTKCanvas
 
-            # Hosted Windows runners lack a usable OpenGL context even with Qt offscreen.
+            # Qt offscreen alone cannot provide a reliable VTK context on hosted runners.
             patch.setattr(VTKCanvas, "Initialize", lambda self: None, raising=False)
             patch.setattr(VTKCanvas, "paintEvent", lambda self, event: None)
             patch.setattr(VTKCanvas, "render_scene", lambda self: None)

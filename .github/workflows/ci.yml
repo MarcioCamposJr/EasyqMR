@@ -16,6 +16,8 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.11"
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,7 +27,7 @@ jobs:
         with:
           version: "0.11.21"
           enable-cache: true
-      - run: uv sync --locked --python 3.11 --no-default-groups --extra dev
+      - run: uv sync --locked --no-default-groups --extra dev
       - run: uv run --no-sync ruff check src tests
       - run: uv run --no-sync ruff format --check src tests
       - run: uv build
@@ -40,7 +42,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
-      EASYQMR_NO_OPENGL: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
+      UV_PYTHON: ${{ matrix.python }}
+      EASYQMR_NO_OPENGL: "1"
     steps:
       - name: Install Qt and VTK runtime libraries
         if: runner.os == 'Linux'
@@ -54,7 +57,7 @@ jobs:
         with:
           version: "0.11.21"
           enable-cache: true
-      - run: uv sync --locked --python ${{ matrix.python }} --extra dev
+      - run: uv sync --locked --extra dev
       - run: uv run --no-sync python -c "import PySide6.QtWidgets, vtkmodules.vtkCommonCore, SimpleITK, brainchop_cli.native"
       - run: uv run --no-sync python -m totalsegmentator.bin.TotalSegmentator --list-classes total_mr
       - run: uv run --no-sync python -m pytest -q
