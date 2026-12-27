@@ -1,26 +1,23 @@
 # EasyqMR
 
-![Version](https://img.shields.io/badge/Version-0.1-blue.svg)
-![License](https://img.shields.io/badge/License-MIT-green.svg)
+EasyqMR is a research workstation from Inbrain Lab for quantitative MRI.
+Use the desktop to review DICOM acquisitions, align images, edit masks and compare parametric maps. Use the command line for repeatable T2 mapping. For research use only.
 
-**Open-source computational tool for formulating parametric maps in quantitative magnetic resonance imaging (MRI) techniques.**
+## Batch T2 mapping
 
-EasyqMR is an open-source software developed by Inbrain Lab, designed to simplify the analysis of MRI data and the generation of parametric maps. With EasyqMR, you can perform various tasks, including:
+With Python 3.11 or newer and uv, run from the cloned repository. This example assumes a four-volume NIfTI with echo times of 10, 20, 30 and 40 ms in volume order.
 
-- **Two-dimensional visualization of primary images**
-  - Easily visualize and explore your MRI data in 2D.
+```sh
+uv run --no-default-groups easyqmr-map echoes.nii.gz results/run-01 --echo-times-ms 10 20 30 40
+```
 
-- **Brain extraction**
-  - Automatically extract the brain region from MRI images for more focused analysis.
+For one classic MR DICOM series, use the directory as input and omit the echo times.
 
-- **Coregistration of images**
-  - Precisely align different MRI scans to enable comparative analysis.
+```sh
+uv run --no-default-groups easyqmr-map data/series results/run-02
+```
 
-- **Generation of T2 parametric map**
-  - Quickly generate T2 parametric maps from your MRI data.
-
-- **Two-dimensional visualization of parametric maps**
-  - Visualize parametric maps in 2D for detailed analysis and interpretation.
+Choose a new output directory for each run. Inspect `status.nii.gz` alongside the T2, S0, R² and RMSE maps. Keep `report.json` with the maps for provenance. Use synthetic data when reporting issues.
 
 ## Getting Started
 
