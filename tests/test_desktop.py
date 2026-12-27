@@ -67,6 +67,21 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window
     assert not window.export_action.isEnabled()
 
 
+def test_stale_roi_disables_fitting_until_cleared(window, series):
+    window.set_series(series, "Synthetic", mask=np.ones(series.shape, dtype=bool))
+    state = window.workspace
+    old_mask = state.mask_id
+    state.project.revise(state.dataset_id, state.acquisition, "new preparation")
+    state.activate_dataset(state.dataset_id)
+    state.activate_mask(old_mask)
+    window.view.confirm_sequence.setChecked(True)
+    window._update_controls()
+    assert not window.view.run_button.isEnabled()
+    state.set_mask(None)
+    window._update_controls()
+    assert window.view.run_button.isEnabled()
+
+
 def test_cancel_does_not_publish_partial_result(window, series):
     from easyqmr.core.t2 import ProcessingCancelled
 

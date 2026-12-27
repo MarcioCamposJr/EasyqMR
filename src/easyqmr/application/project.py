@@ -255,6 +255,8 @@ class Project:
     def add_fit(self, dataset_id, segmentation_id, analysis, name):
         parent_ids = [dataset_id]
         acquisition = self.get(dataset_id, ObjectKind.DATASET).payload
+        if self.is_stale(dataset_id):
+            raise ValueError("Rebuild the outdated image set before fitting.")
         provenance = analysis.report["input"]
         if provenance["data_sha256"] != array_digest(acquisition.observations):
             raise ValueError("Fit data provenance does not match the selected dataset revision.")
@@ -265,6 +267,8 @@ class Project:
         expected_mask_hash = None
         if segmentation_id:
             segmentation = self.get(segmentation_id, ObjectKind.SEGMENTATION).payload
+            if self.is_stale(segmentation_id):
+                raise ValueError("Replace the outdated segmentation before fitting.")
             if not same_geometry(
                 acquisition.shape, acquisition.affine, segmentation.mask.shape, segmentation.affine
             ):

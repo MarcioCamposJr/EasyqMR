@@ -46,6 +46,23 @@ def test_mask_revisions_preserve_old_data_and_mark_transitive_outputs_stale(seri
         analyze_regions(project, [map_node.id])
 
 
+def test_stale_inputs_cannot_create_new_fits_or_statistics(series):
+    project, dataset, region, run = project_with_fit(series)
+    derived = project.add_dataset(dataset.payload, "Set", parent_ids=[dataset.id])
+    project.revise(dataset.id, dataset.payload, "new preparation")
+    with pytest.raises(ValueError, match="outdated"):
+        project.add_fit(derived.id, None, analyze(series), "Old set")
+    with pytest.raises(ValueError, match="outdated"):
+        project.add_fit(dataset.id, region.id, run.payload, "Old mask")
+    current = project.add_fit(dataset.id, None, analyze(series), "Current")
+    maps = [project.maps_for_run(current.id)[0].id]
+    with pytest.raises(ValueError, match="outdated"):
+        analyze_regions(project, maps, [region.id])
+    assert not project.items(ObjectKind.RESULT)
+    assert project.get(run.id) == run
+    assert not project.is_stale(analyze_regions(project, maps).id)
+
+
 def test_rename_does_not_invalidate_scientific_outputs_and_delete_protects_inputs(series):
     project, dataset, region, run = project_with_fit(series)
     project.rename(region.id, "Whole brain")
