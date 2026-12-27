@@ -2,13 +2,36 @@ name: Check EasyqMR
 
 on:
   push:
+    branches: [dev, main]
   pull_request:
+    branches: [dev, main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.21"
+          enable-cache: true
+      - run: uv sync --locked --python 3.11 --no-default-groups --extra dev
+      - run: uv run --no-sync ruff check src tests
+      - run: uv run --no-sync ruff format --check src tests
+      - run: uv build
+
   test:
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -18,14 +41,14 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.21"
           enable-cache: true
       - run: uv sync --locked --python ${{ matrix.python }} --extra dev
       - run: uv run --no-sync python -c "import PySide6.QtWidgets, vtkmodules.vtkCommonCore, SimpleITK, brainchop_cli.native"
       - run: uv run --no-sync python -m totalsegmentator.bin.TotalSegmentator --list-classes total_mr
-      - run: uv run --no-sync ruff check src/easyqmr tests
-      - run: uv run --no-sync ruff format --check src/easyqmr tests
       - run: uv run --no-sync python -m pytest -q
-      - run: uv build
