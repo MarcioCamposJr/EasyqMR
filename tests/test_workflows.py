@@ -1,27 +1,10 @@
 import numpy as np
 import pytest
+from qt_helpers import wait_task
 
 from easyqmr.application.analysis import analyze
 from easyqmr.application.project import ObjectKind, Project
 from easyqmr.io.project import load_project, save_project
-
-
-def wait_task(window):
-    from PySide6.QtCore import QEventLoop, QTimer
-
-    loop = QEventLoop()
-    timer = QTimer()
-    timer.setSingleShot(True)
-    timer.timeout.connect(loop.quit)
-    while window.task is not None:
-        window.task.finished.connect(loop.quit)
-        timer.start(30000)
-        loop.exec()
-        assert timer.isActive() or window.task is None, (
-            "Background operation did not finish in time"
-        )
-        timer.stop()
-    assert window.task is None
 
 
 @pytest.mark.parametrize("model_id", ["mono_t2", "mono_t2star"])

@@ -3,48 +3,13 @@ import threading
 
 import numpy as np
 import pytest
-
-qt = pytest.importorskip("PySide6.QtWidgets")
-pytest.importorskip("vtkmodules")
+from qt_helpers import wait_task
 
 
-@pytest.fixture(scope="module")
-def app(qt_app):
-    return qt_app
-
-
-@pytest.fixture
-def window(app):
-    from easyqmr.ui.window import MainWindow
-
-    widget = MainWindow()
-    yield widget
-    if widget.task is not None:
-        widget.task.requestInterruption()
-        widget.task.wait(10000)
-        app.processEvents()
-    widget.project_actions.dirty = False
-    widget.close()
-    app.processEvents()
-
-
-def wait_for_task(window):
-    from PySide6.QtCore import QEventLoop, QTimer
-
-    if window.task is None:
-        return
-    loop = QEventLoop()
-    timer = QTimer()
-    timer.setSingleShot(True)
-    timer.timeout.connect(loop.quit)
-    window.task.finished.connect(loop.quit)
-    timer.start(10000)
-    loop.exec()
-    timer.stop()
-    assert window.task is None, "Background operation did not finish in time"
-
-
-def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window, series, app):
+def test_workflow_confirmation_async_analysis_inspection_and_invalidation(
+    desktop_window, series, qt_app
+):
+    window = desktop_window
     assert not window.view.run_button.isEnabled()
     assert not window.export_action.isEnabled()
     window.set_series(series, "Synthetic test")
@@ -54,20 +19,21 @@ def test_workflow_confirmation_async_analysis_inspection_and_invalidation(window
     window.run_analysis()
     assert not window.import_nifti_action.isEnabled()
     assert not window.view.run_button.isEnabled()
-    wait_for_task(window)
+    wait_task(window)
     assert window.workspace.analysis is not None
     assert window.export_action.isEnabled()
     window.select_voxel(1, 1)
     for index in range(4):
         window.view.map_combo.setCurrentIndex(index)
-        app.processEvents()
+        qt_app.processEvents()
     assert "QUALITY CONTROL" in window.view.report_view.toPlainText()
     window.view.threshold.setValue(10)
     assert window.workspace.analysis is None
     assert not window.export_action.isEnabled()
 
 
-def test_stale_roi_disables_fitting_until_cleared(window, series):
+def test_stale_roi_disables_fitting_until_cleared(desktop_window, series):
+    window = desktop_window
     window.set_series(series, "Synthetic", mask=np.ones(series.shape, dtype=bool))
     state = window.workspace
     old_mask = state.mask_id
@@ -82,7 +48,8 @@ def test_stale_roi_disables_fitting_until_cleared(window, series):
     assert window.view.run_button.isEnabled()
 
 
-def test_cancel_does_not_publish_partial_result(window, series):
+def test_cancel_does_not_publish_partial_result(desktop_window, series):
+    window = desktop_window
     from easyqmr.core.t2 import ProcessingCancelled
 
     window.set_series(series, "Synthetic test")
@@ -98,13 +65,14 @@ def test_cancel_does_not_publish_partial_result(window, series):
     window._start_task(operation, received.append, "Testing cancellation", cancellable=True)
     assert started.wait(2)
     window.cancel_task()
-    wait_for_task(window)
+    wait_task(window)
     assert received == []
     assert window.workspace.analysis is None
     assert window.import_nifti_action.isEnabled()
 
 
-def test_replacing_inputs_and_masks_clears_results(window, series):
+def test_replacing_inputs_and_masks_clears_results(desktop_window, series):
+    window = desktop_window
     from easyqmr.application.analysis import analyze
 
     window.set_series(series, "First acquisition")
@@ -114,7 +82,8 @@ def test_replacing_inputs_and_masks_clears_results(window, series):
     assert not window.view.confirm_sequence.isChecked()
 
 
-def test_failure_recovers_controls(window, monkeypatch):
+def test_failure_recovers_controls(desktop_window, monkeypatch):
+    window = desktop_window
     errors = []
     monkeypatch.setattr(window, "_show_error", errors.append)
 
@@ -122,18 +91,20 @@ def test_failure_recovers_controls(window, monkeypatch):
         raise ValueError("Invalid input")
 
     window._start_task(operation, lambda result: None, "Testing failure")
-    wait_for_task(window)
+    wait_task(window)
     assert errors == ["Invalid input"]
     assert window.import_nifti_action.isEnabled()
 
 
-def test_english_ui_and_numeric_locale(window):
+def test_english_ui_and_numeric_locale(desktop_window):
+    window = desktop_window
     assert window.view.run_button.text() == "Fit T2"
     assert window.import_nifti_action.text() == "Import NIfTI…"
     assert window.view.min_t2.locale().decimalPoint() == "."
 
 
-def test_linked_navigation_and_display_changes_preserve_data(window, series):
+def test_linked_navigation_and_display_changes_preserve_data(desktop_window, series):
+    window = desktop_window
     from easyqmr.application.analysis import analyze
 
     original = series.data.copy()
@@ -157,7 +128,8 @@ def test_linked_navigation_and_display_changes_preserve_data(window, series):
     assert source.lut.GetRange() != levels
 
 
-def test_world_pick_uses_actual_slice_affine(window, series):
+def test_world_pick_uses_actual_slice_affine(desktop_window, series):
+    window = desktop_window
     window.set_series(series, "Synthetic test")
     z = window.cursor_ijk[2]
     world = (series.affine @ [1, 2, z, 1])[:3]
@@ -169,14 +141,15 @@ def test_world_pick_uses_actual_slice_affine(window, series):
     os.environ.get("EASYQMR_RENDER_TESTS") != "1",
     reason="Requires a working OpenGL context; enable with EASYQMR_RENDER_TESTS=1",
 )
-def test_rendered_screen_pick_matches_physical_voxel(window, series, app):
+def test_rendered_screen_pick_matches_physical_voxel(desktop_window, series, qt_app):
+    window = desktop_window
     from dataclasses import replace
 
     affine = np.array([[0, -3, 0.2, 10], [2, 0.3, 0, -20], [0, 0.4, 4, 8], [0, 0, 0, 1.0]])
     series = replace(series, affine=affine)
     window.show()
     window.set_series(series, "Oblique synthetic acquisition")
-    app.processEvents()
+    qt_app.processEvents()
     viewer = window.view.source_view
     viewer.canvas.render_scene()
     z = window.cursor_ijk[2]

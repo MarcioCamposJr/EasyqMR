@@ -1,4 +1,5 @@
 import numpy as np
+from qt_helpers import wait_task
 
 from easyqmr.application.project import ObjectKind
 
@@ -330,7 +331,6 @@ def test_file_menu_imports_nifti_and_segmentation(
 ):
     import nibabel as nib
     from PySide6.QtWidgets import QDialog, QFileDialog
-    from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 

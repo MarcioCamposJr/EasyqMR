@@ -9,6 +9,7 @@ from pydicom.uid import (
     RLELossless,
     generate_uid,
 )
+from qt_helpers import wait_task
 
 from easyqmr.application.analysis import analyze
 from easyqmr.io.dicom import load_dicom, load_dicom_acquisition, load_dicom_acquisitions
@@ -363,7 +364,6 @@ def test_dicom_import_uses_folder_selection_and_reviews_echo_times(
     desktop_window, directory_fixture, request, monkeypatch
 ):
     from PySide6.QtWidgets import QDialog, QFileDialog
-    from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 

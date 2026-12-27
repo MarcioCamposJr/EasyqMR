@@ -3,6 +3,7 @@ from dataclasses import replace
 import nibabel as nib
 import numpy as np
 import pytest
+from qt_helpers import wait_task
 
 from easyqmr.application.acquisitions import parameter_rows
 from easyqmr.application.analysis import analyze
@@ -176,7 +177,6 @@ def test_combining_imported_single_images_then_fitting_preserves_the_originals(
 ):
     from PySide6.QtCore import QItemSelectionModel, Qt
     from PySide6.QtWidgets import QDialog, QTreeWidgetItemIterator
-    from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
@@ -251,7 +251,6 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
     desktop_window, series, tmp_path, monkeypatch, combine
 ):
     from PySide6.QtWidgets import QDialog, QFileDialog
-    from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
@@ -298,7 +297,6 @@ def test_multi_file_import_can_keep_separate_inputs_or_combine_them(
 
 def test_cancelled_import_leaves_the_project_unchanged(desktop_window, nifti_path, monkeypatch):
     from PySide6.QtWidgets import QDialog, QFileDialog
-    from test_workflows import wait_task
 
     from easyqmr.ui.acquisition_editor import AcquisitionEditor
 
@@ -316,7 +314,6 @@ def test_batch_read_failure_does_not_publish_a_partial_import(
     desktop_window, nifti_path, tmp_path, monkeypatch
 ):
     from PySide6.QtWidgets import QFileDialog
-    from test_workflows import wait_task
 
     bad = tmp_path / "bad.nii.gz"
     bad.write_bytes(b"not a NIfTI file")
