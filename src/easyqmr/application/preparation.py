@@ -134,22 +134,37 @@ def resample_acquisition(
     mapping = np.linalg.inv(moving.affine) @ transform @ reference.affine
     rounded = np.rint(mapping)
     mapping = np.where(np.isclose(mapping, rounded, rtol=0, atol=1e-12), rounded, mapping)
+    identity = moving.shape == reference.shape and np.array_equal(mapping, np.eye(4))
+    order = 1 if interpolation == "linear" else 0
     data = np.empty((*reference.shape, moving.observation_count), dtype=np.float64)
     for observation in range(moving.observation_count):
         check_cancelled(cancelled)
+        source = moving.observations[..., observation]
+        target = data[..., observation]
+        if identity:
+            target[:] = source
+            continue
+        weights = None
+        if order and not np.isfinite(source).all():
+            # Zero-weight NaN neighbors must not contaminate exact samples.
+            missing = ~np.isfinite(source)
+            weights = affine_transform(
+                missing, mapping[:3], output_shape=reference.shape, output=float, order=1
+            )
+            source = np.where(missing, 0, source)
         affine_transform(
-            moving.observations[..., observation],
-            mapping[:3, :3],
-            offset=mapping[:3, 3],
+            source,
+            mapping[:3],
             output_shape=reference.shape,
-            output=data[..., observation],
-            order=1 if interpolation == "linear" else 0,
-            mode="constant",
+            output=target,
+            order=order,
             cval=np.nan,
-            prefilter=False,
         )
+        if weights is not None:
+            target[weights > 0] = np.nan
     check_cancelled(cancelled)
-    if not np.isfinite(data).any():
+    finite_fraction = float(np.isfinite(data).mean())
+    if not finite_fraction:
         raise ValueError("The images have no overlapping coverage on the reference grid.")
     step = {
         **(provenance or {}),
@@ -159,6 +174,8 @@ def resample_acquisition(
         "interpolation": interpolation,
         "resampling_engine": {"name": "SciPy", "version": scipy.__version__},
         "outside_coverage": "NaN",
+        "finite_fraction_before": float(np.isfinite(moving.data).mean()),
+        "finite_fraction_after": finite_fraction,
     }
     metadata = {
         **moving.metadata,

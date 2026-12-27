@@ -63,6 +63,23 @@ def test_resampling_uses_world_coordinates_and_marks_missing_coverage():
     np.testing.assert_array_equal(result.affine, affine)
     assert not result.data.flags.writeable
     assert result.metadata["ProcessingHistory"][-1]["outside_coverage"] == "NaN"
+    repeated = resample_acquisition(result, reference)
+    np.testing.assert_array_equal(repeated.data, result.data)
+    step = repeated.metadata["ProcessingHistory"][-1]
+    assert step["finite_fraction_before"] == step["finite_fraction_after"] == pytest.approx(5 / 6)
+
+
+def test_linear_interpolation_only_rejects_missing_neighbors_with_positive_weight():
+    data = np.arange(24, dtype=float).reshape(4, 3, 2)
+    data[2] = np.nan
+    source = Acquisition(data, np.eye(4))
+    affine = np.eye(4)
+    affine[0, 0] = 0.5
+    reference = Acquisition(np.zeros((7, 3, 2)), affine)
+    result = resample_acquisition(source, reference)
+    np.testing.assert_array_equal(result.data[::2], data)
+    np.testing.assert_allclose(result.data[1], (data[0] + data[1]) / 2)
+    assert np.isnan(result.data[[3, 5]]).all()
 
 
 def test_registration_aligns_content_not_only_headers_and_preserves_signal_scale():
