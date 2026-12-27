@@ -8,6 +8,8 @@ from easyqmr.core.statistics import region_statistics
 def analyze_regions(project, map_ids, segmentation_ids=()):
     if not map_ids:
         raise ValueError("Select at least one quantitative map.")
+    if any(project.is_stale(key) for key in segmentation_ids):
+        raise ValueError("Replace outdated segmentations before creating a regional analysis.")
     rows, samples = [], []
     for map_id in map_ids:
         node = project.get(map_id, ObjectKind.MAP)

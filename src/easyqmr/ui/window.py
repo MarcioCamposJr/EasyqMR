@@ -287,6 +287,11 @@ class MainWindow(QMainWindow):
             fitting
             and current
             and not busy
+            and not self.workspace.project.is_stale(self.workspace.dataset_id)
+            and (
+                not self.workspace.mask_id
+                or not self.workspace.project.is_stale(self.workspace.mask_id)
+            )
             and self.view.confirm_sequence.isChecked()
             and self.view.min_t2.value() < self.view.max_t2.value()
         )
