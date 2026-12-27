@@ -88,7 +88,6 @@ pythonpath = ["src"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-include = ["src/easyqmr/core/**/*.py", "src/easyqmr/io/**/*.py", "src/easyqmr/application/**/*.py", "src/easyqmr/ui/**/*.py", "src/easyqmr/cli.py", "src/easyqmr/main.py", "src/easyqmr/__init__.py", "src/easyqmr/__main__.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "C4", "NPY"]
