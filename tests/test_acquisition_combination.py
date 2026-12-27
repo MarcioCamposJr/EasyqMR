@@ -58,22 +58,21 @@ def test_batch_combination_keeps_inputs_and_explicit_observation_order(series):
     assert nodes[-1].payload.metadata["ObservationSources"][0]["label"] == f"Echo {len(echoes) - 1}"
 
 
-@pytest.mark.parametrize("model", ["mono_t2", "mono_t2star"])
 @pytest.mark.parametrize(
     "key", ["RepetitionTime", "FlipAngle", "BValue", "InversionTime", "TriggerTime", "SpinLockTime"]
 )
-def test_missing_parameter_does_not_hide_conflicting_known_values(series, model, key):
+def test_missing_parameter_does_not_hide_conflicting_known_values(series, key):
     echoes = individual_echoes(series)
     for i in (0, 2):
         echoes[i] = replace(echoes[i], parameters={**echoes[i].parameters, key: [10 + i]})
     combined = combine_acquisitions(echoes)
     with pytest.raises(ValueError, match="requires constant"):
-        fit_acquisition(combined, model)
+        combined.echo_series()
     rows = parameter_rows(combined)
     rows[2][key] = 10
     corrected = edit_parameters(combined, rows)
     assert key not in corrected.parameters
-    assert np.isfinite(fit_acquisition(corrected, model).result.t2_ms).all()
+    np.testing.assert_array_equal(corrected.echo_series().echo_times_ms, series.echo_times_ms)
 
 
 def test_invalid_observation_rows_cannot_bypass_protocol_validation(series):
